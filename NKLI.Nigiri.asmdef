@@ -1,0 +1,15 @@
+{
+    "name": "NKLI.Nigiri",
+    "references": [
+        "MessagePack",
+        "MessagePack.Annotations"
+    ],
+    "optionalUnityReferences": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": []
+}

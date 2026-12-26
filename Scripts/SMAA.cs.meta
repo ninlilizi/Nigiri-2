@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 9e52e6fea49ac734885df60fd8437abe
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - RenderTexture_Output: {instanceID: 0}
+  - Intermediary: {instanceID: 0}
+  - Edges: {instanceID: 0}
+  - BlendWeights: {instanceID: 0}
+  - AreaTex: {instanceID: 0}
+  - SearchTex: {instanceID: 0}
+  - Shader_SMAA: {fileID: 4800000, guid: 661469efee28b6d42a91a5c7f73d7d8d, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

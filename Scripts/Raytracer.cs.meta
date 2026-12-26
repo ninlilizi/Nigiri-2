@@ -1,0 +1,25 @@
+fileFormatVersion: 2
+guid: cde85dfb0ba28cd469560161fafcea75
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - Shader_DiffuseTrace: {fileID: 7200000, guid: 953c30361d55c794e9c018bfeb441b58,
+      type: 3}
+  - Shader_SpecularTrace: {fileID: 7200000, guid: 6f691c0c7de202444abf262449a3ac1e,
+      type: 3}
+  - Shader_ShadowTrace: {fileID: 7200000, guid: 491d5ced7c0ea6e4191500433dd92673,
+      type: 3}
+  - Shader_DepthDebugTrace: {fileID: 7200000, guid: 441f666b9a315654f952f0cae60080b2,
+      type: 3}
+  - Shader_Blend: {fileID: 7200000, guid: fa5c15842e6f442419712f54eeb3af88, type: 3}
+  - Shader_Slice: {fileID: 7200000, guid: 5bc4ff5722cd08b4f9b297b6f4166597, type: 3}
+  - Shader_Reproject: {instanceID: 0}
+  - blueNoise: {instanceID: 0}
+  - debugText: {instanceID: 0}
+  - blurMaterial: {instanceID: 0}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

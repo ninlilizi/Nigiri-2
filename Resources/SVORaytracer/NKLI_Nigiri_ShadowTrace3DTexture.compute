@@ -1,0 +1,372 @@
+﻿#pragma kernel PathTrace
+
+// Exclude for compiler hints to optimize loops
+#pragma exclude_renderers d3d11_9x
+#pragma exclude_renderers d3d9
+
+//Includes
+
+#include "../SVO/NKLI_Nigiri_SVOHelpers.cginc"
+#include "../SVO/NKLI_Nigiri_SVOMipProcessing.cginc"
+#include "UnityCG.cginc"
+#include "NKLI_RAY_Variables.cginc"
+
+#include "SVO_Trace_DD.cginc"
+#include "NKLI_RAY_Lights.cginc"
+
+RWTexture3D<float4> _ShadowTextureW;
+//RWTexture3D<float4> _ShadowTexture0;
+RWTexture3D<float4> _ShadowTexture1W;
+RWTexture3D<float4> _ShadowTexture2W;
+RWTexture3D<float4> _ShadowTexture3W;
+RWTexture3D<float4> _ShadowTexture4W;
+RWTexture3D<float4> _ShadowTexture5W;
+RWTexture3D<float4> _ShadowTexture6W;
+
+
+uniform float3 _TextureSize;
+int _TraceCenter;
+struct CS_INPUT
+{
+    uint3 Gid : SV_GroupID;
+    uint3 GTid : SV_GroupThreadID;
+    uint3 DTid : SV_DispatchThreadID;
+    uint GI : SV_GroupIndex;
+};
+
+float _giAreaSize;
+
+
+const  float3 offsets[8] = 
+{
+    float3(1.0, 1.0, 1.0),
+    float3(1.0, 1.0, -1.0),
+    float3(1.0, -1.0, 1.0),
+    float3(1.0, -1.0, -1.0),
+    float3(-1.0, 1.0, 1.0),
+    float3(-1.0, 1.0, -1.0),
+    float3(-1.0, -1.0, 1.0),
+    float3(-1.0, -1.0, -1.0)
+};
+
+float _shadowAreaDistance;
+
+float3 worldSpaceFromInts(int3 inputCoord){
+    float3 clampedHalf = float3(inputCoord) -  _TextureSize*0.5;
+    float multiple = 0.5;
+    if(_TextureSize.x > 128) multiple = 1.0;
+    clampedHalf*=(nodeSize*multiple);
+    return clampedHalf + (VoxelSpaceOrigin) ;
+}
+
+int3  textureSpaceFromWorlPosAlt(float3 inputCoord, int Width, float shadowMapDistance){
+    float pixelSize = 1.0/Width;
+    inputCoord -= (VoxelSpaceOrigin);
+    int multiple = 2;
+    if(Width > 128) multiple = 1;
+    inputCoord /=(nodeSize/multiple);
+
+    int3 unclampedHalf = (int3)inputCoord + int3(Width*0.5,Width*0.5,Width*0.5);
+    int3 reprojectedHalf = unclampedHalf;
+    if(unclampedHalf.x<0)reprojectedHalf.x = Width-unclampedHalf.x;
+    if(unclampedHalf.y<0)reprojectedHalf.y = Width-unclampedHalf.y;
+    if(unclampedHalf.z<0)reprojectedHalf.z = Width-unclampedHalf.z;
+
+    if(unclampedHalf.x>Width)reprojectedHalf.x = unclampedHalf.x-Width;
+    if(unclampedHalf.y>Width)reprojectedHalf.y = unclampedHalf.y-Width;
+    if(unclampedHalf.z>Width)reprojectedHalf.z = unclampedHalf.z-Width;
+    return reprojectedHalf;
+}
+
+
+void FetchTexels(float3 pos,float3 directLight, inout float4 val[8]) 
+{
+    float3 t0 = { 0, 0, 0 };
+    float3 t1 = { 0, 0, 0 };
+    bool isEmission;
+    float3 normal;
+    for(int i = 0; i < 8; i++)
+    {
+        float3 offsetPos = pos + offsets[i]*nodeSize;
+        float3 t0 = { 0, 0, 0 };
+        float3 t1 = { 0, 0, 0 };
+        bool isEmission;
+        val[i] = GetVoxelColourSVO(( offsetPos), 0,isEmission, t0, t1);
+        if(!isEmission &&  val[i].a>0)
+        val[i].rgb *=directLight;
+        // max(CalculateDirectLighting(offsetPos,normal).rgb*(sunLightInjection>0?sunLightInjection:1),1.0 - _overallShadowStrength);
+        
+        //   texelFetch(voxelBase, pos + anisoOffsets[i], 0);
+    }
+}
+
+void AnisoMipmapping(int3 writePos, float3 sourcePos, float3 directLight){
+
+    float4 values[8];
+
+    FetchTexels(sourcePos, directLight,values );
+
+    // x -
+    _ShadowTexture1W[writePos] = (
+    values[0] + values[4] * (1 - values[0].a) + 
+    values[1] + values[5] * (1 - values[1].a) +
+    values[2] + values[6] * (1 - values[2].a) +
+    values[3] + values[7] * (1 - values[3].a)) * 0.25f;
+    // x +
+    _ShadowTexture2W[writePos] = (
+    values[4] + values[0] * (1 - values[4].a) +
+    values[5] + values[1] * (1 - values[5].a) +
+    values[6] + values[2] * (1 - values[6].a) +
+    values[7] + values[3] * (1 - values[7].a)) * 0.25f;
+    // y -
+    _ShadowTexture3W[writePos] = (
+    values[0] + values[2] * (1 - values[0].a) +
+    values[1] + values[3] * (1 - values[1].a) +
+    values[5] + values[7] * (1 - values[5].a) +
+    values[4] + values[6] * (1 - values[4].a)) * 0.25f
+    ;
+    // y +
+    _ShadowTexture4W[writePos] = (
+    values[2] + values[0] * (1 - values[2].a) +
+    values[3] + values[1] * (1 - values[3].a) +
+    values[7] + values[5] * (1 - values[7].a) +
+    values[6] + values[4] * (1 - values[6].a)) * 0.25f
+    ;
+    // z -
+    _ShadowTexture5W[writePos] = (
+    values[0] + values[1] * (1 - values[0].a) +
+    values[2] + values[3] * (1 - values[2].a) +
+    values[4] + values[5] * (1 - values[4].a) +
+    values[6] + values[7] * (1 - values[6].a)) * 0.25f
+    ;
+    // z +
+    _ShadowTexture6W[writePos] = (
+    values[1] + values[0] * (1 - values[1].a) +
+    values[3] + values[2] * (1 - values[3].a) +
+    values[5] + values[4] * (1 - values[5].a) +
+    values[7] + values[6] * (1 - values[7].a)) * 0.25f
+    ;
+
+}
+void AnisoClear(int3 coord){
+    _ShadowTexture1W[coord] = 0;
+    _ShadowTexture2W[coord] = 0;
+    _ShadowTexture3W[coord] = 0;
+    _ShadowTexture4W[coord] = 0;
+    _ShadowTexture5W[coord] = 0;
+    _ShadowTexture6W[coord] = 0;
+}
+
+Light dirLight;
+
+float3 debugDirection;
+[numthreads(8,8,8)]
+void PathTrace(CS_INPUT input)
+{
+    _ShadowTextureW.GetDimensions(_TextureSize.x,_TextureSize.y,_TextureSize.z);
+    
+    //*(128);
+    //  dirLight = directionalLightFromNigiriSun(-sunLight.xyz, sunColor, 1.0f, 2);
+    
+    //return;
+    if (input.DTid.x < (uint)_TextureSize.x && input.DTid.y < (uint)_TextureSize.y && input.DTid.z < (uint)_TextureSize.z)
+    {
+        coneShadowAperture=0;
+        //  shadowDistance = 8;
+        //_shadowFalloff = 0.5;
+        
+
+
+        float pixelSize = 1.0/_TextureSize.x;
+        //float3 worldPos = textureSpaceToWorlPos(input.DTid.xyz, _shadowAreaDistance);
+        
+        // if(_TraceCenter == 0){
+            //     nodeSize*=2.0;
+        // }
+
+        float3 worldPos = worldSpaceFromInts(input.DTid.xyz);
+        
+        
+        uint recentPTR = 0;
+        uint recentTTL = 0;
+        // Restart traversal
+        float3 t0 = { 0, 0, 0 };
+        float3 t1 = { 0, 0, 0 };
+        float3 visibleFace = 0;
+        _NoiseCoord = uint2(uint(input.DTid.x)%(_BlueNoiseWidth), uint(input.DTid.y)%(_BlueNoiseWidth));
+
+        float3 noise = _BlueNoise[_NoiseCoord];
+
+        //   float3 noiseDirection = SampleHemisphereBlueNoise(worldPos, 1.0, noise);
+
+        //     float4   sample = GetVoxelColourSVO((worldPos),  visibleFace, 0, 0, t0, t1);
+        
+        float4 minPrev = float4(10000, 10000, 10000,10000);
+        float4 maxPrev = float4(0, 0, 0,0);
+        float offset = 0;
+        uint isEmission;
+        float interval = nodeSize;                                             //The interval at which the voxel volume will be "locked" in world-space
+        float3 wPosMinusNode = worldPos;
+        float3 voxelSpaceOrigin = float3(round(wPosMinusNode.x / interval) * interval, round(wPosMinusNode.y / interval) * interval, round(wPosMinusNode.z / interval) * interval);
+        voxelSpaceOrigin +=  (nodeSize*0.5).xxx;
+        //  _TraceCenter = 1;
+        // if(_shadowAreaDistance>(_shadowDistanceNear)){
+            //     traceCenter = 0;
+            //     _shadowDistanceNear-=nodeSize*2;
+            //     // voxelSpaceOrigin += nodeSize/2.0;
+
+        // }
+
+        uint3 idxx = input.DTid.xyz;
+
+        // if(_TraceCenter == 0){
+            //     _shadowDistanceNear-=nodeSize*2;
+        // }
+        //UP
+        if (in_svo(voxelSpaceOrigin)){
+
+            float4 s0 =  0;
+            
+            // int multiple = 2;
+            // if(_TextureSize.x > 128) multiple = 1;
+
+            float keepWithin  = _ShadowTextureWidth*0.5*(nodeSize*0.5);
+            //_shadowDistanceNear/2.0;
+            float keepWithinFar  = _ShadowTextureFarWidth*0.5*(nodeSize);
+
+            float3 worldPosdif = worldPos;
+
+            float3 currentPosition = voxelSpaceOrigin;
+            
+            bool x  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithin) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithin);
+            bool y  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithin )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithin);
+            bool z  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithin) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithin);
+            
+            bool isWithinSmallArea = (x&&y&&z);
+            
+            bool x2  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithinFar) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithinFar);
+            bool y2  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithinFar )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithinFar);
+            bool z2  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithinFar) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithinFar);
+            
+            
+            bool isWithinLargerArea = (x2&&y2&&z2);
+
+            bool isOnlyinOuterRing = isWithinLargerArea && !isWithinSmallArea;
+            bool isOutsideLargerArea = !isWithinLargerArea;
+
+            bool shouldTrace =  (isWithinSmallArea);
+            if(_TraceCenter == 0)
+            {
+                shouldTrace = 
+                //isWithinLargerArea;
+                isOnlyinOuterRing;
+
+            }
+            if(shouldTrace)  shouldTrace =(returnOccupancyBit(currentPosition) ==1);
+            float4 oldsample   = 0;
+            
+            float3 directLight = 0;
+            float3 normal = 0;
+            if(shouldTrace)
+            {     
+
+                // float3 offsets[8] = 
+                // {
+                    //     float3(1.0, 1.0, 1.0),
+                    //     float3(1.0, 1.0, -1.0),
+                    //     float3(1.0, -1.0, 1.0),
+                    //     float3(1.0, -1.0, -1.0),
+                    //     float3(-1.0, 1.0, 1.0),
+                    //     float3(-1.0, 1.0, -1.0),
+                    //     float3(-1.0, -1.0, 1.0),
+                    //     float3(-1.0, -1.0, -1.0)
+                // };
+
+                s0 = GetVoxelColourSVO((currentPosition), 0,isEmission, t0, t1);
+                if(isEmission == 0)  
+                {
+                    normal = GetVoxelNormalSVO((currentPosition),0, 0,0, t0, t1);
+                    normal*=2.0 - 1.0;
+                    directLight = max(CalculateDirectLighting(currentPosition,normal).rgb*(sunLightInjection>0?sunLightInjection:1),1.0 - _overallShadowStrength);
+                    s0.rgb *=directLight;
+                }
+                // normal = GetVoxelNormalSVO((currentPosition), visibleFace, 0,0, t0, t1);  
+                // float alpha = s0.a;
+                // float3 offsets[]  = { float3(0,1,0),float3(0,-1,0) , float3(1,0,0), float3(-1,0,0), float3(0,0,1), float3(0,0,-1)};
+                int currentsamples = 1;
+                if(_TraceCenter == 0)
+                {
+                    for(int i = 0; i < 8 ; i++){
+                        float4 newsample =  GetVoxelColourSVO((currentPosition+offsets[i]*nodeSize), 0,isEmission, t0, t1);  
+
+                        if(newsample.a>0){
+                            currentsamples++;
+                            if(isEmission == 1 || sunLightInjection ==0){
+                                s0  += newsample;
+                            }
+                            else{
+                                
+                                s0.rgb += newsample.rgb*directLight;
+                                //*max(CalculateDirectLighting(currentPosition+offsets[i]*nodeSize/4.0,normal).rgb*(sunLightInjection>0?sunLightInjection:1),1.0 - _overallShadowStrength);
+                                s0.a += newsample.a;
+                            }
+
+                        }
+                    }
+                    s0/=currentsamples;
+                    // s0.a = alpha;
+
+                    //  s0 = _ShadowTexture.SampleLevel(_LinearClamp,(float3)idxx/_ShadowTextureWidth,  0);
+
+                }
+                //  if (idxx.x < (uint)_TextureSize.x && idxx.y < (uint)_TextureSize.y && idxx.z < (uint)_TextureSize.z)
+                
+            }
+            if(s0.a>0.0)
+            {
+                //idxx =  textureSpaceFromWorlPosAlt(currentPosition+(VoxelSpaceOriginDelta*_giAreaSize/2.0), _TextureSize.x, _shadowAreaDistance);
+                //oldsample  = _ShadowTexture.SampleLevel(_LinearClamp,(float3)idxx/_TextureSize + VoxelSpaceOriginDelta.xyz,  0);
+
+                // oldsample = _ShadowTextureW[idxx];
+                // directLight = s0;
+                shouldTrace = true;
+
+            }
+            else{
+                //  shouldTrace = false;
+            }
+            GroupMemoryBarrierWithGroupSync();
+
+            if(_TraceCenter == 1 && shouldTrace){
+                // if(s0.a>0.0)
+                {
+                    AnisoMipmapping(input.DTid.xyz, currentPosition,directLight);
+                }
+                
+            }
+            else if(_TraceCenter == 1 && !shouldTrace) {
+                AnisoClear(input.DTid.xyz);
+            }
+
+            //     directLight.a = s0.a;
+
+            //  float4 lerpedColor = lerp(oldsample,s0,(0.5).xxxx);
+
+            _ShadowTextureW[input.DTid.xyz] =
+            // directLight;
+            float4(s0.rgb, s0.a);
+            //s0;
+            //float4((directLight.rgb), s0.a);
+        }
+        else{
+            _ShadowTextureW[input.DTid.xyz] = 0;
+        }
+        
+        
+        ;
+    }
+}
+
+
+
+

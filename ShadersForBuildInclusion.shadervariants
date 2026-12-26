@@ -1,0 +1,62 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!200 &20000000
+ShaderVariantCollection:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: ShadersForBuildInclusion
+  m_Shaders:
+  - first: {fileID: 65, guid: 0000000000000000f000000000000000, type: 0}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 2232c24069b8e1343b89d595e82cad22, type: 3}
+    second:
+      variants:
+      - keywords: BALANCING_OFF COLORSPACE_LINEAR DITHER_OFF TONEMAPPING_ON
+        passType: 0
+  - first: {fileID: 4800000, guid: 39a37a9383031ce469eca57118d14a94, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 60666b85cacbc674f8e15303cdbc3211, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 1193c4784fcf853448c0fec171df87ad, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: DIRECTIONAL
+        passType: 0
+      - keywords: SHADOWS_DEPTH
+        passType: 0
+      - keywords: DIRECTIONAL SHADOWS_DEPTH
+        passType: 0
+      - keywords: NOISE
+        passType: 0
+      - keywords: NOISE SHADOWS_DEPTH
+        passType: 0
+      - keywords: DIRECTIONAL NOISE SHADOWS_DEPTH
+        passType: 0
+  - first: {fileID: 4800000, guid: f004ead921a40654f843219ebbb0e1ff, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: a4bf4e9b1fcc79c459695a9676e55d1d, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 661469efee28b6d42a91a5c7f73d7d8d, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0

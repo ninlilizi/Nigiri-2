@@ -1,0 +1,91 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 647522ce8710f814b9be13e5611bd4ad, type: 3}
+  m_Name: Sponza_Low
+  m_EditorClassIdentifier: 
+  containedQuality:
+    primaryVoxelization: 1
+    secondaryVoxelization: 0
+    saveTexture3D: 0
+    temporalReprojection: 1
+    temporalReprojectionDepth: 7.07
+    temporalReprojectionMotion: 10
+    debugReprojection: 0
+    purePathtraceVR: 0
+    FoveatedRendering: 0
+    skipPixelRendering: 0
+    mipFilterMode: 1
+    renderMode: 0
+    bakeInPlace: 1
+    subsamplingRatio: 4
+    rayBudgetRatio: 16
+    amountOfCones: 0
+    coneAngle: 1
+    rayOffsetGI: 0.13
+    rayStepGI: 0.01
+    maximumBounces: 1
+    coneDistance: 8
+    GIGain: 1
+    NearLightGain: 0.1
+    depthStopOptimization: 1
+    skyType: 0
+    skyCube: {fileID: 8900000, guid: 24c5b98132b783144bb266f3743a89a0, type: 3}
+    matchSunColor: 1
+    matchSkyColor: 1
+    sunColor: {r: 0.91764706, g: 0.8117647, b: 0.69803923, a: 1}
+    skyColor: {r: 0, g: 0, b: 0, a: 1}
+    skyInjection: 1
+    sunLight: {fileID: 0}
+    sunLightInjection: 1
+    sphericalSunlight: 1
+    traceReflections: 1
+    optimizeReflections: 1
+    rayOffset: 0.005
+    rayStep: 10
+    reflectionGain: 0.91
+    reflectionSteps: 12
+    skyReflectionIntensity: 0.947
+    occlusionStrength: 1
+    traceShadows: 1
+    rayOffsetShadows: 0.16
+    coneShadowAngle: 0.3
+    shadowDistance: 32
+    shadowFalloff: 1.34
+    shadowStrength: 0.459
+    indirectLightingStrength: 1
+    VisualizeVoxels: 0
+    VisualizeVoxelNormals: 0
+    VisualizeVoxelAlpha: 0
+    VoxelLevelToViz: 0
+    PushPullVoxelDebug: 0
+    RayDirectionToSample: {x: 0, y: 0, z: 0}
+    VisualiseRayBudget: 0
+    VisualiseGI: 0
+    visualizeDepth: 0
+    visualizeThickness: 0
+    visualizePosition: 0
+    visualizeReflections: 0
+    visualizeShadows: 0
+    visualizeCachedShadows: 0
+    visualizeVolumetricLight: 0
+    giMaskTexture: {fileID: 2800000, guid: e189d191135384f43a0babaf97e31f28, type: 3}
+    giEverySecondPixel: 0
+    giGrid: 1
+    giGridEmptySpace: 8
+    reflectionMaskTexture: {fileID: 0}
+    reflectionEverySecondPixel: 0
+    reflectionGrid: 1
+    reflectionGridEmptySpace: 5
+    shadowMaskTexture: {fileID: 0}
+    shadowEverySecondPixel: 0
+    shadowGrid: 1
+    shadowGridEmptySpace: 50

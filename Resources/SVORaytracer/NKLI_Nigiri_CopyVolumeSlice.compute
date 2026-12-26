@@ -1,0 +1,19 @@
+﻿// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain
+
+// Include
+#include "../SVO/NKLI_Nigiri_SVOVoxelizer_Functions.cginc"
+
+RWTexture3D<half4> Input;
+RWTexture2D<half4> Result;
+
+uint slice;
+
+[numthreads(8,8,1)]
+void CSMain (uint3 id : SV_DispatchThreadID)
+{
+    // TODO: insert actual code here!
+
+    Result[id.xy] = Input[uint3(id.x, id.y, slice)];
+
+}

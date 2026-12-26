@@ -1,0 +1,84 @@
+# The Nigiri 'Bits and pieces' Licence. [v3]
+
+###### (Last Updated 2021/07/06)
+
+###### Use
+
+This licence grants use of this middle-ware within commercial, shipping projects.  
+Beta and pre-release ‘test’ versions, however, are not permitted for commercial use.
+
+###### Attribution
+
+You may, optionally, mention use of the middle-ware within your game's credits or display its logo within your game.
+
+###### Derivatives
+
+If you modify, remix or build upon the middle-ware. You may not distribute the modifications.
+
+---
+
+Unless required by applicable law or agreed to in writing, software distributed under the Licence is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the Licence for the specific language governing permissions and limitations under the Licence.
+
+Unless otherwise stated, Copywrite belongs to Abigail Hocking (Ninlilizi) and Gerard Slee (ddutchie), 2021. All rights reserved
+
+Major contributions for specific components detailed below.
+
+---
+
+### Open-source components
+
+---
+
+###### Volumetric scattering
+
+*   Nigiri_VolumetricLight.cs
+*   Scripts/Volumetrics.cs
+*   Resources/Volumetrics/Nigiri_VolumeLight_VolumetricLight.shader
+*   Resources/Volumetrics/Nigiri_VolumeLight_BilateralBlur.shader
+*   Resources/Volumetrics/Nigiri_VolumeLight_BlitAdd.shader
+
+*Licence*: [MIT](https://opensource.org/licenses/MIT)
+
+*Copywrite:*
+
+*   Michal Skalsky
+
+---
+
+###### SMAA Anti-Aliasing
+
+*   Scripts/SMAA.cs
+*   Resources/SMAA/NKLI_Nigiri_Post_SMAA.shader
+*   Resources/SMAA/NKLI_Nigiri_Post_SMAA.cginc
+
+*Licence*: [MIT](https://opensource.org/licenses/MIT)
+
+*Copywrite:*
+
+*   Ported to Unity by Thomas Hourdel (thomas.hourdel@gmail.com)
+*   Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
+*   Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
+*   Copyright (C) 2013 Belen Masia (bmasia@unizar.es)
+*   Copyright (C) 2013 Fernando Navarro (fernandn@microsoft.com)
+*   Copyright (C) 2013 Diego Gutierrez (diegog@unizar.es)
+
+---
+
+###### Tonemapping
+
+*   Resources/ColourGrading/Nigiri_Color.shader
+
+*Licence*: [MIT](https://opensource.org/licenses/MIT)
+
+*Copywrite:*
+
+*   Copyright (C) 2014, 2015 Keijiro Takahashi
+*   Stereo SPS by ddutchie
+
+---
+
+###### BlueNoise textures
+
+*   Resources/Textures/Blue Noise/*
+
+*Licence*: [BSD 3-Clause Licence](https://opensource.org/licenses/BSD-3-Clause)

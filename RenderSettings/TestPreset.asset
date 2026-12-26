@@ -1,0 +1,63 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 0}
+  m_Name: TestPreset
+  m_EditorClassIdentifier: NKLI.Nigiri:NKLI.Nigiri:Preset
+  containedQuality:
+    bilinearFiltering: 1
+    primaryVoxelization: 1
+    secondaryVoxelization: 1
+    saveTexture3D: 0
+    temporalReprojection: 0
+    purePathtraceVR: 0
+    mipFilterMode: 0
+    renderMode: 0
+    coneMode: 0
+    subsamplingRatio: 1
+    maxCones: 8
+    coneAngle: 1
+    rayOffsetGI: 0.1
+    rayStepGI: 0.25
+    maximumBounces: 2
+    maximumIterations: 8
+    GIGain: 1
+    NearLightGain: 1.14
+    coneTraceBias: 1
+    depthStopOptimization: 1
+    stochasticSampling: 1
+    stochasticFactor: 1
+    matchSunColor: 1
+    matchSkyColor: 1
+    sunColor: {r: 0, g: 0, b: 0, a: 0}
+    skyColor: {r: 0, g: 0, b: 0, a: 0}
+    sunLight: {fileID: 0}
+    sunLightInjection: 1
+    sphericalSunlight: 0
+    traceReflections: 1
+    optimizeReflections: 1
+    rayOffset: 0.1
+    rayStep: 0.25
+    reflectionGain: 1
+    reflectionSteps: 16
+    skyReflectionIntensity: 0
+    occlusionGain: 0.9
+    indirectLightingStrength: 1
+    FoveatedRendering: 0
+    VisualiseGI: 0
+    VisualizeVoxels: 0
+    VoxelLevelToViz: 0
+    VisualizeVoxelNormals: 0
+    VisualizeVoxelMipFiltering: 0
+    visualizeDepth: 0
+    visualizePosition: 0
+    visualizeReflections: 0
+    visualizeVolumetricLight: 0

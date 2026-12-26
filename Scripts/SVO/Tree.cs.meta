@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: e265c76b85ba216459a4878b0a0b2ea1
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - Shader_ClearBuffer: {fileID: 7200000, guid: 8f20434799cb77b4f8056fcc80925eb3,
+      type: 3}
+  - renderTextures: {instanceID: 0}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

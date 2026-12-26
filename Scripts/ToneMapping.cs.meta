@@ -1,0 +1,13 @@
+fileFormatVersion: 2
+guid: 804a72d642a40bb43812f1005ca91834
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - RenderTexture_Output: {instanceID: 0}
+  - colorShader: {fileID: 4800000, guid: 2232c24069b8e1343b89d595e82cad22, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

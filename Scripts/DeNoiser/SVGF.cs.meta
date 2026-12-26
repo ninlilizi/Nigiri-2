@@ -1,0 +1,33 @@
+fileFormatVersion: 2
+guid: f93e1e12cca7bd5408d36fb6129a4a7b
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - Shader_Reproject: {fileID: 4800000, guid: d0bb5f961ff782143bb2b3ffc3536e8e, type: 3}
+  - Shader_Moment: {fileID: 4800000, guid: af38eed7a62ded34c9bbbbba26dbd393, type: 3}
+  - Shader_aTrous: {fileID: 4800000, guid: 6454209095ce95147a9c488614884e24, type: 3}
+  - Shader_Blit_Depth: {fileID: 4800000, guid: 184aaff586d7f064dacca4c7b1ef9340, type: 3}
+  - Shader_ACES: {instanceID: 0}
+  - gPrevDirect: {instanceID: 0}
+  - gPrevIndirect: {instanceID: 0}
+  - gPrevMoments: {instanceID: 0}
+  - gHistoryLength: {instanceID: 0}
+  - gPrevLinearZ: {instanceID: 0}
+  - OutDirectAlbedo: {instanceID: 0}
+  - OutIndirectAlbedo: {instanceID: 0}
+  - OutMoments: {instanceID: 0}
+  - OutHistoryLength: {instanceID: 0}
+  - IntermediaryDirect: {instanceID: 0}
+  - IntermediaryIndirect: {instanceID: 0}
+  - Edges: {instanceID: 0}
+  - BlendWeights: {instanceID: 0}
+  - prevSMAA: {instanceID: 0}
+  - AreaTex: {instanceID: 0}
+  - SearchTex: {instanceID: 0}
+  - reprojectionShader: {instanceID: 0}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

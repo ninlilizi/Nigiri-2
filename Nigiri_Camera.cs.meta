@@ -1,0 +1,26 @@
+fileFormatVersion: 2
+guid: 5ff74cdcc03d29c4caa7bbcd9c92d5ce
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - _renderPreset: {instanceID: 0}
+  - blueNoise512: {instanceID: 0}
+  - renderTextures: {instanceID: 0}
+  - computeBuffers: {instanceID: 0}
+  - SVO: {instanceID: 0}
+  - raytracer: {instanceID: 0}
+  - volumetrics: {instanceID: 0}
+  - toneMapping: {instanceID: 0}
+  - smaaT2X: {instanceID: 0}
+  - Shader_VolumetricBlitAdd: {fileID: 4800000, guid: a4bf4e9b1fcc79c459695a9676e55d1d,
+      type: 3}
+  - Shader_VolumetricBilateralBlur: {fileID: 4800000, guid: f004ead921a40654f843219ebbb0e1ff,
+      type: 3}
+  - Shader_VolumetricLight: {fileID: 4800000, guid: 1193c4784fcf853448c0fec171df87ad,
+      type: 3}
+  executionOrder: 0
+  icon: {fileID: 2800000, guid: 563394619903cee4f945b69e415c5d7b, type: 3}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

@@ -1,0 +1,192 @@
+﻿#pragma kernel Reproject
+
+#include "UnityCG.cginc"
+
+RWTexture2D<float4> inputT;
+RWTexture2D<float4> output;
+
+RWTexture2D<float4> outColorHistory;
+RWTexture2D<float4> outMotionDepth;
+
+Texture2D<float4> _CameraMotionVectorsTexture;
+
+Texture2D<float4> _CameraDepthTexture;
+
+Texture2D<float4> _ColorHistory;
+
+
+
+
+float2 _Pixel;
+int stereoRender;
+static const float PI = 3.1415926535897932384626433832795;
+
+//VR Optimizations
+
+uniform int renderPass = 0;
+
+
+struct CS_INPUT
+{
+    uint3 Gid : SV_GroupID;
+    uint3 GTid : SV_GroupThreadID;
+    uint3 DTid : SV_DispatchThreadID;
+    uint GI : SV_GroupIndex;
+};
+
+
+
+float LinearizeDepth(float z)
+{
+    float isOrtho = unity_OrthoParams.w;
+    float isPers = 1.0 - unity_OrthoParams.w;
+    z *= _ZBufferParams.x;
+    return (1.0 - isOrtho * z) / (isPers * z + _ZBufferParams.y);
+}
+
+float3 CompareDepth(float3 min_uvd, float2 uv)
+{
+    float d = DecodeFloatRG(_CameraDepthTexture[(uv)]).r;
+    return d < min_uvd ? float3(uv, d) : min_uvd;
+}
+
+float2 SearchClosest(float2 uv, float2 texelSize)
+{
+    uv = (uv);
+    
+    float4 duv = (texelSize.xyxy) * float4(1, 1, -1, 0);
+
+    float3 min_uvd = float3(uv,  DecodeFloatRG(_CameraDepthTexture[(uv)]).r);
+
+    // min_uvd = CompareDepth(min_uvd, uv - duv.xy);
+    // min_uvd = CompareDepth(min_uvd, uv - duv.wy);
+    // min_uvd = CompareDepth(min_uvd, uv - duv.zy);
+    // min_uvd = CompareDepth(min_uvd, uv + duv.zw);
+    // min_uvd = CompareDepth(min_uvd, uv + duv.xw);
+
+    // min_uvd = CompareDepth(min_uvd, uv + duv.zy);
+    // min_uvd = CompareDepth(min_uvd, uv + duv.wy);
+    // min_uvd = CompareDepth(min_uvd, uv + duv.xy);
+
+    return min_uvd.xy;
+}
+
+
+void FragmentInitialize(float2 uv)
+{
+    float2 uv1 = (uv);
+    //Sample
+    fixed4 c = inputT[uv1];
+    half2 m = _CameraMotionVectorsTexture[uv1];
+    m.x/=2;
+    float depth = DecodeFloatRG(_CameraDepthTexture[(uv1)]).r;
+    half d = LinearEyeDepth(depth);
+    //Write
+    outColorHistory[uv1] = fixed4(c.rgb, 1);
+    outMotionDepth[uv1] = half4(m, d, 0);
+}
+
+void FragmentUpdate(float2 uv, float2 texelsize)
+{
+
+    float2 uv1 = (uv);
+    half2 m1 = _CameraMotionVectorsTexture[uv1];
+    m1.x/=2;
+    float depth = DecodeFloatRG(_CameraDepthTexture[(uv1)]).r;
+    half d1 = LinearEyeDepth(depth);
+
+    half2 mc1 = _CameraMotionVectorsTexture[SearchClosest(uv,texelsize)].xy;
+    mc1.x/=2;
+
+    float2 uv0 = uv1 - mc1;
+    
+    // half3 md0 = tex2D(_PrevMotionDepth, (uv0)).xyz;
+    
+    
+    // md0.x /=2;
+
+    fixed4 c0 = inputT[uv1];
+
+    // Disocclusion test
+    //float docc = abs(1 - d1 / (md0.z)) * _DepthWeight;
+
+    // Velocity weighting
+    //float vw = distance(m1 * _DeltaTime.x, md0.xy * _DeltaTime.y) * _MotionWeight;
+
+    // Out of screen test
+    float oscr = any(uv0 < 0) + any(uv0 > 1);
+
+    //float alpha = 1 - saturate(docc + oscr + vw);
+    float alpha = 1 - saturate(oscr);
+
+    outColorHistory[uv1] = fixed4(c0.rgb, min(c0.a, alpha));
+    outMotionDepth[uv1] = half4(m1, d1, 0);
+}
+
+void BlendOut(float2 uv){
+    fixed4 co = inputT[uv];
+    //tex2D(_MainTex,UnityStereoTransformScreenSpaceTex( i.uv));
+    fixed4 ch = _ColorHistory[uv];
+    //tex2D(_ColorHistory, UnityStereoTransformScreenSpaceTex(i.uv));
+    output[uv] = fixed4(lerp(co.rgb, ch.rgb, ch.a), 1);
+}
+
+
+
+[numthreads(16, 16, 1)]
+void Reproject(CS_INPUT input)
+{
+
+    uint width, height;
+    uint width2, height2;
+    uint width3, height3;
+    uint width4, height4;
+
+    output.GetDimensions(width, height);
+    inputT.GetDimensions(width2, height2);
+    _CameraDepthTexture.GetDimensions(width3, height3);
+    _CameraMotionVectorsTexture.GetDimensions(width4, height4);
+
+    float2 texelSize = float2(1 / width3, 1 / height3);
+
+
+    _Pixel = input.DTid.xy;
+    ///(width/width2);
+
+    float2 _Pixels = input.DTid.xy/(width/height4);
+
+    //float2 uv2 = float2((input.DTid.xy) / float2(width, height));
+
+
+    if(renderPass = 0){FragmentInitialize(_Pixel);}
+    else if(renderPass = 1){FragmentUpdate(_Pixel,texelSize);}
+    else if(renderPass = 2){BlendOut(_Pixel);};
+
+    // float2 newUV = _Pixel;
+    // float2 newUVReflection = _Pixel;
+    // int isLeftEye = 1;
+
+    // float4x4 iproj, eyeToWorld;
+    // float3 worldPos = float3(0, 0, 0);
+    // if (stereoRender)
+    // {
+        //     if (uv2.x < .5) // Left Eye
+        //     {
+            //         uv2.x = saturate(uv2.x * 2); // 0..1 for left side of buffer
+            //         newUVReflection.x = _Pixel.x + 0.41*width2;
+        //     }
+        //     else // Right Eye
+        //     {
+            //         newUV.x = _Pixel.x - 0.41*width2;
+            //         uv2.x = saturate((uv2.x - 0.5) * 2); // 0..1 for right side of buffer
+            //         isLeftEye = 0;
+        //     }
+    // }
+    // else
+    // {
+        
+    // }
+    
+}
+// }
+

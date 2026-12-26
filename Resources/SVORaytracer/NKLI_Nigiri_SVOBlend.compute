@@ -1,0 +1,259 @@
+﻿#pragma kernel Blend
+
+#include "UnityCG.cginc"
+
+
+RWTexture2D<float4> output;
+
+Texture2D<float4> _CameraGBufferTexture0;
+Texture2D<float4> _CameraGBufferTexture1;
+Texture2D<float4> _CameraGBufferTexture2;
+Texture2D<float4> _CameraGBufferTexture3;
+Texture2D<float4> _CameraReflectionsTexture;
+Texture2D<float4> _CameraDepthTexture;
+Texture2D<float4> _ReflectionTexture;
+Texture2D<float4> _GiTexture;
+Texture2D<float4> _SceneColor;
+Texture3D<float4> _ShadowTexture;
+//Texture2D<float4> _BentNormalWorld;
+
+
+SamplerState _LinearClamp;
+SamplerState _LinearRepeat;
+SamplerState _PointClamp;
+
+float4x4 _CameraToWorldL;
+float4x4 _CameraToWorldR;
+float4x4 _CameraInverseProjectionL;
+float4x4 _CameraInverseProjectionR;
+
+float2 _Pixel;
+int stereoRender;
+static const float PI = 3.1415926535897932384626433832795;
+
+//VR Optimizations
+int RenderOneEye;
+uniform int _isPurePathtracer;
+
+
+uniform int _visualiseGI;
+uniform int _visualizeShadows;
+uniform int _hasShadows;
+uniform int _visualizeReflections;
+uniform int _visualizeVoxels;
+uniform int _visualizeWpos;
+uniform int _visualizeDepth;
+uniform int _visualizeVoxelNormals;
+uniform int _visualizeVoxelAlpha;
+uniform int _visualiseRayBudget;
+
+float4 camera_position;
+
+
+
+void GenerateVectors(inout float2 uv, out float3 outworldpos, out float3 outdirection, out float depth, out float lineyeDepth){
+
+    float2 uvin = uv;
+    depth = DecodeFloatRG(_CameraDepthTexture.SampleLevel(_LinearClamp,uvin,0)).r;
+    lineyeDepth = LinearEyeDepth(depth);
+
+
+    
+
+
+
+    //Eye Calcs--------------------------------------------------
+    int isLeftEye = 1;
+    float4x4 iproj, eyeToWorld;
+    if (stereoRender)
+    {
+        if (uvin.x < .5) // Left Eye
+        {
+            uvin.x = saturate(uvin.x * 2); // 0..1 for left side of buffer
+            iproj = _CameraInverseProjectionL;
+            eyeToWorld = _CameraToWorldL;
+        }
+        else // Right Eye
+        {
+            uvin.x = saturate((uvin.x - 0.5) * 2); // 0..1 for right side of buffer
+            iproj = _CameraInverseProjectionR;
+            eyeToWorld = _CameraToWorldR;
+            isLeftEye = 0;
+        }
+    }
+    else
+    {
+        iproj = _CameraInverseProjectionL;
+        eyeToWorld = _CameraToWorldL;
+    }
+
+    float2 uvClip = uvin * 2.0 - 1.0;
+
+    float3 direction = mul(iproj, float4(uvClip,lineyeDepth, 1.0f)).xyz;
+    float3 viewVector = normalize(direction);
+    
+    direction = mul(eyeToWorld, direction).xyz;
+    //direction = (direction);
+
+    // Transform the camera origin to world space
+    //float3 origin = mul(eyeToWorld,float4(uvClip,0, 1.0f)).xyz;
+    float3 origin = mul(eyeToWorld,float4(0,0,0, 1.0f)).xyz;
+
+    camera_position = float4(origin.xyz,1);
+    outworldpos = camera_position + lineyeDepth * direction;
+    outdirection = direction;
+}
+
+
+
+float2 samplerUVGlobal;
+void GenerateUV(Texture2D intexture, uint2 inputIDX, out float2 samplerUV ){
+    // Get the dimensions of the RenderTextures for uv ratio calcs        
+
+    uint2 textureSize;
+    intexture.GetDimensions(textureSize.x, textureSize.y);
+    const int2 samplePos = int2(inputIDX.x, inputIDX.y);
+    samplerUV = saturate(((float2)samplePos + 0.5f) / float2(textureSize));
+    samplerUVGlobal = samplerUV;
+}
+struct CS_INPUT
+{
+    uint3 Gid : SV_GroupID;
+    uint3 GTid : SV_GroupThreadID;
+    uint3 DTid : SV_DispatchThreadID;
+    uint GI : SV_GroupIndex;
+};
+
+float2 _Pixels;
+float2 _UV;
+float _giAreaSize;
+
+int3 textureSpaceFromWorlPos(float3 inputCoord){
+
+    inputCoord-= camera_position;
+
+    inputCoord/= (_giAreaSize/4);
+
+
+    int3 uvSpace = ((float3)inputCoord + 0.5)*(128.0);
+
+
+    //camera_position
+
+
+    return uvSpace;
+
+}
+
+
+[numthreads(8, 8, 1)]
+void Blend(CS_INPUT input)
+{
+    uint width, height;
+    float2 samplerCoords;
+    GenerateUV(_GiTexture, input.DTid.xy,samplerCoords);
+
+    float2 samplerCoordsGbuffer;
+    GenerateUV(_CameraGBufferTexture1, input.DTid.xy,samplerCoordsGbuffer);
+    output.GetDimensions(width, height);    
+    float3 wPos;
+    float3 direction;
+    float depth;
+    float lineyedepth;
+    GenerateVectors(samplerCoords,wPos, direction, depth,lineyedepth);
+    if (input.DTid.x < width && input.DTid.y < height)
+    {        
+
+        if (_visualiseGI ) {
+            output[input.DTid.xy] = _GiTexture.SampleLevel(_LinearClamp,samplerCoordsGbuffer,0);
+
+        }
+        else if(_visualizeReflections){
+            
+            output[input.DTid.xy] = _ReflectionTexture.SampleLevel(_LinearClamp,samplerCoordsGbuffer,0);
+
+        }
+        else if (_visualizeShadows) {
+            //  output[input.DTid.xy] = _ShadowTexture.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+        }
+        
+        else if (_visualizeVoxels || _visualizeVoxelNormals || _visualizeWpos || _visualizeVoxelAlpha || _visualizeDepth) {
+            output[input.DTid.xy] = _ReflectionTexture.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+        }
+        else if (_visualiseRayBudget){
+
+            float red = _GiTexture.SampleLevel(_PointClamp, samplerCoordsGbuffer,0).r;
+            float green = _ReflectionTexture.SampleLevel(_PointClamp, samplerCoordsGbuffer,0).g;
+            //  float blue = _ShadowTexture.SampleLevel(_PointClamp, samplerCoordsGbuffer,0).b;
+            output[input.DTid.xy] = float4(red, green, 0, 1);
+        }
+        else {
+            if (stereoRender) {
+                //OH OH
+            }
+            else {
+                // float4 pixelNormal = normalize(_CameraGBufferTexture2.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0)*2.0-1.0);	
+                // float4 metallic = _CameraGBufferTexture1.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+                // float3 directLightingSP = _CameraGBufferTexture3.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+                //  float3 directLightTrace = _hasShadows ? _ShadowTexture.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0): (1).xxx;
+
+                //  half2 UV = samplerCoords;
+
+                float4 BaseColor = _CameraGBufferTexture0.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+                half3 SceneColor = _SceneColor.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+                half3 ReflectionColor = _CameraReflectionsTexture.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+                // half3 BentNormal = _BentNormalWorld.SampleLevel(_LinearClamp, samplerCoordsGbuffer,0);
+                // direction =  normalize(direction);
+                // float3 reflectionDirection = reflect(direction, pixelNormal);
+                // float3 fresnel = pow(saturate(dot(direction.xyz, reflectionDirection.xyz)) * (metallic.a * 0.5 + 0.5), 5.0);
+                // fresnel = lerp(fresnel, (1.0).xxx, metallic.rgb);
+
+                // fresnel *= saturate(metallic.a * 4.0);
+
+                //result = lerp(result, reflections, fresnel);
+
+                // if(depth==0){
+                    //     //if depth value is null we hit sky
+                    //     directLightTrace = (1).xxxx;
+                // }
+
+                // if (BaseColor.a == 0){
+                    //     //Return gbuffer color if nothing to shade (sky etc)
+                    //     directLightTrace = (1).xxxx;
+
+                // }
+                // if(any(directLightingSP)>1){
+                    //     //Emissive should not trace
+                    //     //Need Better Check 
+                    //     directLightTrace = (1).xxxx;
+
+
+                // }
+                //InfluenceIndirecLighting
+
+                half3 reflecti = _ReflectionTexture.SampleLevel(_LinearClamp,samplerCoordsGbuffer,0).rgb +ReflectionColor;
+                // half3 DeferredLighting = SceneColor - reflecti;
+                // half3 DirectIrradiance =saturate( DeferredLighting / BaseColor);
+
+                half4 IndirectIrradiance =  _GiTexture.SampleLevel(_LinearClamp, samplerCoords,0);
+                //   uint3 idxx =  textureSpaceFromWorlPos(wPos);
+
+                output[input.DTid.xy] = 
+                //float4(SceneColor,1);
+                //float4(wPos,1);
+
+                //_ShadowTexture.SampleLevel(_LinearRepeat,(float3)idxx/256.0,0);
+                
+                //[idxx];
+                
+                // lerp(float4(SceneColor,1) , float4((reflecti),1),float4(fresnel,1));
+                float4(SceneColor,1)+float4((reflecti),1);
+                
+                //  float4((IndirectIrradiance.rgb*2.20f * BaseColor) +  SceneColor + (reflecti),1);
+                
+                
+            }
+        }
+    }
+    
+}

@@ -1,0 +1,576 @@
+﻿#pragma kernel PathTrace
+
+// Exclude for compiler hints to optimize loops
+#pragma exclude_renderers d3d11_9x
+#pragma exclude_renderers d3d9
+
+//Includes
+#include "../SVO/NKLI_Nigiri_SVOHelpers.cginc"
+#include "../SVO/NKLI_Nigiri_SVOMipProcessing.cginc"
+#include "UnityCG.cginc"
+#include "NKLI_RAY_Variables.cginc"
+#include "SVO_Trace_DD.cginc"
+#include "NKLI_RAY_Lights.cginc"
+
+
+uint _NoiseFrame;
+Texture2D<float4> _PreviousMotion;
+Texture2D<float4> _BackFaceDepthTex;
+Texture2D<float4> _CameraMotionVectorsTexture;
+
+float4x4 ProjectionMatrixInverse;
+float4x4 ProjectionPrevInverse;
+float4x4 CameraToWorldPrev;
+float4x4 CameraToWorld;
+float TemporalBlend;
+
+SamplerState _LinearRepeat;
+SamplerState _PointRepeat;
+struct CS_INPUT
+{
+    uint3 Gid : SV_GroupID;
+    uint3 GTid : SV_GroupThreadID;
+    uint3 DTid : SV_DispatchThreadID;
+    uint GI : SV_GroupIndex;
+};
+
+float LightFallof(float fi)
+{
+    return (NearLightGain) / pow(fi + 1, 2);
+}
+Light dirLight;
+
+
+//Cone Tracing Logic
+float4 ConeTrace(Ray ray,float3 normal, out float3 hitNormal, out float3 hitPosition, out bool hit, float3 noise, bool path, float3 lightforVoxel)
+{
+
+    float inrayStep = max(rayStepGI, 0.5);
+
+    float4 gi = float4(0, 0, 0,0);
+
+    
+    uint recentPTR = 0;
+    uint recentTTL = 0;
+    // Restart traversal
+    float3 t0 = { 0, 0, 0 };
+    float3 t1 = { 0, 0, 0 };
+
+    //Space for more Noise if needed
+    float3 adjustedKernel = ray.direction.xyz;
+    //(ray.direction.xyz + normal.xyz * 0.00 * nodeSize);
+    
+
+    //SVO 
+    bool entered_svo = false;
+    float3 visibleFace;
+    visibleFace.x = (ray.direction.x < 0.0) ? 0 : 1;
+    visibleFace.y = (ray.direction.y < 0.0) ? 2 : 3;
+    visibleFace.z = (ray.direction.z < 0.0) ? 4 : 5;
+    float3 weight = ray.direction * ray.direction;
+    
+    //Trace Alpha value blends
+    float alpha = 0;
+
+    float3 voxelCheckCoord;
+    int mipLevel;
+    //Start Distance
+    float coneDistance = nodeDiameter;
+    float visibility = 1;
+    int march = 0;
+    float4 lightforVoxelnews = float4(lightforVoxel.xxx,1);
+    float3 currentVoxelInfo;
+
+
+    float NearOcclusionStrength= 1;
+    float FarOcclusionStrength = 1;
+    float FarthestOcclusionStrength= 1;
+    float OcclusionPower = 1.5;
+    hitNormal= 0;
+    float dist = nodeSize;
+    int previousMip = -1;
+    float3 totalLight =0;
+
+    int lightSamples = 0;
+    float shadowStepSize = 0;
+    float adjustedNodeSize = lerp(nodeSize, 1.0f, 0.5f);
+    int numSteps = (int)(maximumIterations * adjustedNodeSize);
+    bool hasLighting = false;
+    float4 lighting = 0;
+    float keepWithin  = _ShadowTextureWidth*0.5*(nodeSize*0.5)-16*nodeSize;
+    float keepWithinMiddle  = _ShadowTextureWidth*0.5*(nodeSize*0.5);
+    float keepWithinFar  = _ShadowTextureFarWidth*0.5*(nodeSize);
+    for (int i = 0; i < numSteps; i++)
+    {
+        
+        float fi = ((float)i) / numSteps;
+        
+        fi = lerp(fi, 1.0, 0.01);
+
+        coneDistance = (exp2(fi * 4.0)-0.9) / 8.0;
+
+        coneDistance -= 0.00;
+        float coneSize = fi*_coneWidth * adjustedNodeSize; 
+        mipLevel = 
+        //coneSize;
+        floor(coneSize);
+        //  coneSize= mipLevel;
+        //  mipLevel = min(mipLevel,5); 
+
+        voxelCheckCoord = ray.origin + (adjustedKernel * (coneDistance*0.12f*_coneLength+ 0.001));
+        
+        
+        if (!in_svo(voxelCheckCoord))
+        {
+            if (entered_svo)
+            break;
+        }
+        else
+        entered_svo = true;
+        float4 fullVoxelInfo = 0;
+        
+        
+        // float interval = nodeSize;         
+        float3 currentPosition = voxelCheckCoord;                                    //The interval at which the voxel volume will be "locked" in world-space
+
+        // float3 voxelSpaceOrigin = float3(round(currentPosition.x / interval) * interval, round(currentPosition.y / interval) * interval, round(currentPosition.z / interval) * interval);
+        //currentPosition = voxelSpaceOrigin;
+        
+        // interval = 1.0/_ShadowTextureWidth;
+        // voxelSpaceOrigin = float3(round(currentPosition.x / interval) * interval, round(currentPosition.y / interval) * interval, round(currentPosition.z / interval) * interval);
+        
+        uint3 idxx =  textureSpaceFromWorlPos(currentPosition, _ShadowTextureWidth, _shadowDistanceNear);
+        // interval = 1.0/_ShadowTextureFarWidth;
+        // voxelSpaceOrigin = float3(round(currentPosition.x / interval) * interval, round(currentPosition.y / interval) * interval, round(currentPosition.z / interval) * interval);
+        
+        uint3 idxx2 =  textureSpaceFromWorlPos(currentPosition+normal*nodeSize*2.0, _ShadowTextureFarWidth, _shadowDistanceFar);
+        
+        
+        bool x  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithin) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithin);
+        bool y  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithin )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithin);
+        bool z  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithin) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithin);
+        
+        bool isWithinSmallArea = (x&&y&&z);
+
+        
+        bool x2  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithinFar) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithinFar);
+        bool y2  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithinFar )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithinFar);
+        bool z2  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithinFar) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithinFar);
+
+        
+
+
+        bool x3  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithinMiddle) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithinMiddle);
+        bool y3  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithinMiddle )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithinMiddle);
+        bool z3  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithinMiddle) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithinMiddle);
+
+        bool isWithinMiddleArea = (x3&&y3&&z3);
+        bool isOnlyMiddle = isWithinMiddleArea && !isWithinSmallArea;
+        bool isWithinLargerArea = (x2&&y2&&z2);
+
+        bool isOnlyinOuterRing = isWithinLargerArea && !isWithinMiddleArea;
+        bool isOutsideLargerArea = !isWithinLargerArea;
+        
+
+        if(mipLevel<=5) 
+        {
+
+            
+            uint emission = 0;
+            if(isWithinSmallArea ){
+                // float oneLowerMip = max(coneSize - 1.0f, 0.0f);
+                // coneSize = oneLowerMip;
+                //  fullVoxelInfo = _ShadowTexture.SampleLevel(_LinearClamp,(float3)idxx/_ShadowTextureWidth,coneSize);
+                fullVoxelInfo = AnistropicSample((float3)idxx/_ShadowTextureWidth, weight, visibleFace,  coneSize);
+            }
+            else if(isOnlyMiddle){
+                // float oneLowerMip = max(coneSize - 1.0f, 0.0f);
+                // coneSize = oneLowerMip;
+                fullVoxelInfo = 
+                //float4(1,0,0,1);
+                AnistropicSample((float3)idxx/_ShadowTextureWidth, weight, visibleFace,  coneSize);
+                fullVoxelInfo += _ShadowTextureFar.SampleLevel(_LinearClamp,(float3)idxx2/_ShadowTextureFarWidth,coneSize);
+                //  fullVoxelInfo/=2.0;
+            }
+            else if(isOnlyinOuterRing){
+                // float oneLowerMip = max(coneSize - 1.0f, 0.0f);
+                // coneSize = oneLowerMip;
+                fullVoxelInfo = _ShadowTextureFar.SampleLevel(_LinearClamp,(float3)idxx2/_ShadowTextureFarWidth,coneSize);
+
+            }
+            else if(isOutsideLargerArea)
+            {
+
+                fullVoxelInfo= GetVoxelColourSVO(currentPosition, mipLevel, emission, t0, t1);
+                if(!emission && fullVoxelInfo.a>0 && sunLightInjection>0){
+                    if(!hasLighting)  {
+                        lighting = CalculateDirectLighting(currentPosition, 0);
+                        hasLighting = true;
+                    }
+                    fullVoxelInfo.rgb*=lighting.rgb*sunLightInjection;
+                }
+                //   fullVoxelInfo = float4(1,1,1,0);
+                
+                i+=4;
+                
+            }
+
+        }
+        else{
+            fullVoxelInfo = float4(1,1,1,0);
+        } 
+        float voxelalpha =  fullVoxelInfo.a;
+
+
+        
+        ////------------------------
+        float occlusion = visibility * visibility;
+
+        float falloffFix = pow(fi, 1.0) + NearLightGain;
+        //float falloffFix = pow(fi, 2.0) * 4.0 + 0.0;
+
+        //    float falloffFix = (pow(fi, 1.0)*4.0) + NearLightGain*(1.0-fi);
+        // );//*sunLightInjection;
+        currentVoxelInfo =fullVoxelInfo.rgb;//*(lightforVoxelnews*(sunLightInjection));
+
+        voxelalpha*= lerp(saturate(coneSize / 1.0), 1.0, NearOcclusionStrength);
+
+        gi.rgb += currentVoxelInfo.rgb*(occlusion) *falloffFix;
+        
+        //alpha = 1.0 - visibility;
+        visibility *= pow(saturate(1.0 - (voxelalpha) * (coneSize * 0.2 * FarOcclusionStrength + 1.0 + coneSize * coneSize * 0.05 * FarthestOcclusionStrength) * (OcclusionStrength)), lerp(0.14, 1.5 * OcclusionPower, min(1.0,  coneSize / 5.0)));
+
+        if((occlusion)<1.0){
+            hit = true;            
+            
+            if(depthStopOptimization){
+                hitPosition = voxelCheckCoord;
+                break;
+            }            
+        }
+        if(visibility <=0){
+            hit = true;
+            //   alpha =  occlusion ;
+            hitPosition = voxelCheckCoord;
+
+            //  alpha = 1;
+            break;
+        }
+
+
+    }
+    //if(sunLightInjection>0)
+    totalLight/=(lightSamples+1);
+    // t0 = { 0, 0, 0 };
+    // t1 = { 0, 0, 0 };
+    // alpha = saturate(alpha);
+    // if(hit)hitNormal = 
+    // //(0).xxx;
+
+    // GetVoxelNormalSVO(voxelCheckCoord,  visibleFace, 0, 0, t0, t1);
+    // else
+    hitNormal = (0).xxx;
+    //float NdotL = pow(saturate(dot(normal,  ray.direction) * 1.0 - 0.0), 0.5);
+
+    float NdotL = exp(log(saturate(dot(normal,  ray.direction) * 1.0 - 0.0))* 0.5);
+    gi*=NdotL;
+    visibility *= NdotL;
+
+    float skyNdotLWrap = (dot(normal, float3(0.0, 1.0, 0.0)) + 1.0) / 2.0;
+
+    float newA = saturate(visibility);
+
+    float3 newskyColor = float3(0.0, 0.0, 0.0);
+    float sunGradient = saturate(dot(  ray.direction, -sunLight.xyz));
+    //  newskyColor += sunColor.rgb * pow(sunGradient, (4.0).xxx)*sunLightInjection*(newA);
+    float3 newskyColor2 = lerp(skyColor.rgb , skyColor.rgb * 0.01f, (1.0-newA));
+    newskyColor += newskyColor2;
+
+    gi.rgb *=(GIGain*10.0f);
+
+
+    gi.rgb += (newskyColor.rgb);
+
+
+
+    return float4(gi.rgb, (visibility));
+}
+
+
+
+inline float4 ComputeIndirectContribution(Ray ray, float3 worldPosition, float3 worldNormal, float3 bentNormal, float depth, float roughness)
+{
+    float coneAperture = tan(PI * 0.5f * 0.33f);
+
+    float4 indirectColor = float4((0).xxx,0);
+    float3 originNormal = bentNormal;
+    float3 hitNormal = worldNormal;
+    float3 hitPosition = worldPosition;
+    float3 coneDirection= ray.direction;    
+
+    roughness = SmoothnessToPhongAlpha(1.0-roughness);    
+    const float phi = 1.618033988;
+    const float gAngle = phi * 3.147159265 * 1.0;
+    bool path = false;
+    maximumCones = min(amountOfCones, 62);
+    
+    float3 blueNoise = _BlueNoise[_NoiseCoord];    
+    
+    _coneAngle = 1.0/max(rayStepGI, 0.5);
+    
+    ray.origin = ray.position;
+    // int ranf = wang_hash(_currentSample*(65446*(blueNoise.r+0.12f)));
+    float3 offset = 
+    //SampleHemisphereBlueNoise(bentNormal, 0, blueNoise);
+    CosineSampleHemisphere(blueNoise,bentNormal);
+    //SampleHemisphere(bentNormal, 0,ranf);
+
+    //  offset *= dot(offset, bentNormal) < 0 ? -1 : 1;
+    
+    //ray.direction = bentNormal;  
+    ray.origin = worldPosition;
+    //+normalize(offset+bentNormal)*nodeDiameter*(rayOffsetGI+1)*0.5;
+    ray.position =   ray.origin; 
+    float3 origin = ray.position;
+
+    coneShadowAperture=0;
+
+    float4 lightforVoxel = 1;
+    
+    
+    int hit =0;
+    skyColor  = GetSkyColor(ray)*_skyInjection;
+
+    for(int i = 0; i < maximumCones; i++)
+    {
+
+        float noiseToCone = (float)(i)+(blueNoise*(1.0-TemporalBlend));
+        float noise = noiseToCone / (float)(maximumCones);
+        float longitude = gAngle * noiseToCone;
+        float latitude = asin(noise * 2.0 - 1.0);
+
+        float3 directionFromNoise;
+        directionFromNoise.x = cos(latitude) * cos(longitude);
+        directionFromNoise.z = cos(latitude) * sin(longitude);
+        directionFromNoise.y = sin(latitude);
+        directionFromNoise = (directionFromNoise);
+
+        ray.direction = normalize(directionFromNoise+ bentNormal.xyz * 1.0);
+        ray.position = origin + normalize(directionFromNoise+offset) *nodeDiameter*(rayOffsetGI+1)*0.5; 
+        //  ray.position = origin;
+        ray.origin =  ray.position;
+        float4 newColor = ConeTrace(ray, worldNormal,hitNormal, hitPosition, hit,blueNoise,path, lightforVoxel);                
+        newColor.a = 1;
+        indirectColor += newColor;
+
+    }    
+    //Adjust Colors
+    indirectColor/= (float)maximumCones;
+
+    return indirectColor;
+}
+
+float4 TraceDiffuse(Ray ray, float3 worldPos, float depth, float2 uv)
+{
+    
+    //Sample pixels from gbuffer
+    float3 worldSpaceNormal = 
+    //0;
+    (_CameraGBufferTexture2.SampleLevel(_LinearClamp, uv,1)* 2.0 - 1.0);
+    float4 metallic =
+    (0).xxxx;
+    //  _CameraGBufferTexture1.SampleLevel(_LinearClamp, uv,0);
+    //float3 directLightingSP = _CameraGBufferTexture3.SampleLevel(_LinearClamp, uv,0);
+    //SSRT Incoming BentNormal
+    half3 bentNormal = (_BentNormalWorld.SampleLevel(_LinearClamp, uv,0));
+    half3 offsetNormal = worldSpaceNormal;
+    if(VoxelBentNormal==1) offsetNormal = bentNormal;
+    //normalize(BentNormal+worldSpaceNormal);;
+    // (BentNormal + worldSpaceNormal)/2.0;
+    float4 directLight =(0.1).xxxx;
+
+    //World Pos Ray orienting (First Bounce)
+    // ray.direction = (worldSpaceNormal);
+    float interval = nodeSize;                                             //The interval at which the voxel volume will be "locked" in world-space
+    float3 wPosMinusNode = worldPos;
+    float3 voxelSpaceOrigin = float3(round(wPosMinusNode.x / interval) * interval, round(wPosMinusNode.y / interval) * interval, round(wPosMinusNode.z / interval) * interval);
+    voxelSpaceOrigin +=  (nodeSize*0.5).xxx;
+    float3 voxelOrigin = worldPos + worldSpaceNormal*nodeSize;
+    ray.origin = voxelOrigin;
+    ray.position = voxelOrigin;
+
+    if(depth==0){
+        //if depth value is null we hit sky
+        return float4(directLight.xxx, 1);
+    }
+
+    
+    float4 indirectContribution = ComputeIndirectContribution(ray, voxelOrigin, (worldSpaceNormal), offsetNormal, depth, metallic.a);
+    return float4(indirectContribution.rgb,indirectContribution.a);
+    //return float4(worldSpaceNormal,1);
+}
+
+
+
+float3 debugDirection;
+
+[numthreads(8 , 8, 1)]
+void PathTrace(CS_INPUT input)
+{
+
+
+    
+    output.GetDimensions(width, height);
+    float4 currentFrame;
+    float4 currentMotionDepth;
+    // dirLight = directionalLightFromNigiriSun(-sunLight.xyz, sunColor, 2.2f, 2);
+    bool trace = false;
+
+    //  if(trace)
+    if (input.DTid.x < (uint)width && input.DTid.y < (uint)height)
+    {        
+        float2 samplerCoordsGbuffer;
+        GenerateUV(_CameraMotionVectorsTexture, input.DTid.xy,samplerCoordsGbuffer);
+        float2 samplerCoords;
+        GenerateUV(output, input.DTid.xy,samplerCoords);
+
+
+        _NoiseCoord = uint2(uint(input.DTid.x)%_BlueNoiseWidth, uint(input.DTid.y)%_BlueNoiseWidth);
+        
+        float3 wPos;
+        float3 direction;
+        float depth;
+        float lineyedepth;
+        GenerateVectors(samplerCoords,wPos, direction, depth,lineyedepth);
+        // float lin01depthMod =LinearEyeDepth(depth);
+        
+        
+        bool shouldRenderPixel = true; 
+        float4 result = (0).xxxx;
+        float4 newColor = (0).xxxx;
+
+        float alpha;
+        bool forceTrace = false;
+        bool clear = false;
+        float3 blueNoise = _BlueNoise[_NoiseCoord];     
+        float2 reproject;
+        shouldRenderPixel = ShouldRender(input.DTid.xy, lineyedepth,blueNoise);    
+        half4 SS_Indirect_MinColor, SS_Indirect_MaxColor;
+        half SS_Indirect_Variance = 0;
+        int setDepth = 0;
+        if(depth == 0){
+
+            shouldRenderPixel = false;
+            result = (0).xxxx;  
+            result.a = 0;  
+            clear = true; 
+            alpha = 0;
+            
+        }
+        else
+        {   
+            float4 motion = _CameraMotionVectorsTexture.SampleLevel(_LinearClamp, samplerCoords,0);
+            reproject = samplerCoords-motion.xy;
+            
+            //depth  = GetDepthTexture(samplerCoords);
+            float newDepth = depth;
+
+            #if defined(UNITY_REVERSED_Z)
+                newDepth = 1.0 - depth;
+            #endif
+            float4 currentPos = float4(samplerCoords.x * 2.0 - 1.0, samplerCoords.y * 2.0 - 1.0, newDepth * 2.0 - 1.0, 1.0);
+            
+            float4 fragpos = mul(ProjectionMatrixInverse, currentPos);
+            fragpos = mul(CameraToWorld, fragpos); 
+            fragpos /= fragpos.w;
+
+            float4 thisWorldPosition =fragpos;
+            wPos = fragpos;
+
+
+            float2 reprojCoord = reproject;
+
+
+            float4 prevGIRepro =  
+            output.SampleLevel(_LinearClamp, reproject,0);
+
+            
+            float prevDepth = prevGIRepro.w;
+            float newPrevDepth = prevDepth;
+            if(prevDepth == -1.0)newPrevDepth= GetDepthTexture(reproject);
+            
+
+            
+            #if defined(UNITY_REVERSED_Z)
+                newPrevDepth = 1.0 - newPrevDepth;
+            #endif
+
+            float4 previousWorldPosition = mul(ProjectionPrevInverse, float4(reprojCoord.xy * 2.0 - 1.0, newPrevDepth * 2.0 - 1.0, 1.0));
+            previousWorldPosition = mul(CameraToWorldPrev, previousWorldPosition);
+            previousWorldPosition /= previousWorldPosition.w;
+
+
+            float blendWeight = TemporalBlend;
+            float outOfScreen = (any(reproject < 0) + any(reproject > 1));
+
+            float posSimilarity = saturate(1.0 - (distance(previousWorldPosition.xyz, thisWorldPosition.xyz) * 1.0));
+            blendWeight = lerp(1.0, blendWeight, posSimilarity);
+
+            alpha = blendWeight;
+            
+            //(1.0-posSimilarity);
+            newColor =  (0).xxxx;
+
+
+            result =prevGIRepro;
+            if(posSimilarity <(TemporalBlend+0.05f)){
+                forceTrace = true;
+                result = (0).xxxx;
+                // newColor = result;
+
+                // alpha = 0;
+            }
+
+            if(_AgressiveTemporalTrace&&posSimilarity>0.95)
+            {
+                forceTrace = false;
+                shouldRenderPixel = false;
+            }           
+
+        }
+
+
+        if(forceTrace) {
+            shouldRenderPixel = true;
+            //   alpha = 1;
+        }
+        if(_visualiseRayBudget){
+            float3 renderPixelColor = float3(shouldRenderPixel/6.0,0,0);
+            _GiTexture[input.DTid.xy] =float4(renderPixelColor*(float)amountOfCones,depth);
+            return;
+        }
+
+        if(shouldRenderPixel)
+        {
+            Ray newRay = MakeRay(camera_position,direction);
+            newColor = TraceDiffuse(newRay, wPos, depth, samplerCoords);
+            
+        }
+        
+        newColor = lerp(result,newColor,(alpha));
+        
+        {      
+            result = float4(newColor.rgb, depth);  
+
+        }             
+        GroupMemoryBarrierWithGroupSync();
+        
+        _GiTexture[input.DTid.xy] = (result);
+
+        
+    }
+    
+
+
+}
+

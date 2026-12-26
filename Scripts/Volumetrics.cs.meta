@@ -1,0 +1,17 @@
+fileFormatVersion: 2
+guid: 2d58d5c8309f92948a23c6eb909b7db8
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - RenderTexture_Output: {instanceID: 0}
+  - Shader_BlitAdd: {fileID: 4800000, guid: a4bf4e9b1fcc79c459695a9676e55d1d, type: 3}
+  - Shader_BilateralBlur: {fileID: 4800000, guid: f004ead921a40654f843219ebbb0e1ff,
+      type: 3}
+  - Shader_VolumetricLight: {fileID: 4800000, guid: 1193c4784fcf853448c0fec171df87ad,
+      type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

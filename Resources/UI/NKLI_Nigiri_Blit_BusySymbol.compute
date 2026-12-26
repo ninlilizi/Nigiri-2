@@ -1,0 +1,24 @@
+﻿/// <summary>
+/// NKLI     : Nigiri - Busy symbol writer
+/// Copywrite: Abigail Sara Hocking of Newbury, 2020. 
+/// Licence  : The Nigiri 'Bits and pieces' Licence. [v3]
+/// </summary>
+
+// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain
+
+#include "../SVO/NKLI_Nigiri_SVOVoxelizer_Functions.cginc"
+
+// Create a RenderTexture with enableRandomWrite flag and set it
+// with cs.SetTexture
+Texture2D<float4> BusySymbol;
+RWTexture2D<float4> MainTex;
+
+[numthreads(8,8,1)]
+void CSMain (uint3 id : SV_DispatchThreadID)
+{
+    float4 busyColour = BusySymbol.Load(float3(id.xy, 0));
+    float4 mainColour = MainTex.Load(float3(id.xy, 0));
+
+    MainTex[id.xy].rgba = lerp(mainColour, float4(busyColour.rgb, mainColour.a), busyColour.a);
+}

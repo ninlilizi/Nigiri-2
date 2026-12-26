@@ -1,0 +1,21 @@
+fileFormatVersion: 2
+guid: 0ccbf5f1077eb8346aa00d5ea45de8c4
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - localTransform: {instanceID: 0}
+  - localMesh: {instanceID: 0}
+  - localRenderer: {instanceID: 0}
+  - texture_Maintex: {instanceID: 0}
+  - texture_Normal: {instanceID: 0}
+  - texture_Emission: {instanceID: 0}
+  - Shader_EmissionExtraction: {fileID: 4800000, guid: 60666b85cacbc674f8e15303cdbc3211,
+      type: 3}
+  - Compute_Voxlizer: {fileID: 7200000, guid: 5fdfd9c0be0cd42fca24f981cc152dd4, type: 3}
+  - dummySample: {fileID: 2800000, guid: fa2616323efe382438b3a8bb33e9e233, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

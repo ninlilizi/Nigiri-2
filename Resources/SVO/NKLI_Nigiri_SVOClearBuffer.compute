@@ -1,0 +1,43 @@
+﻿// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain_DeAllocPool // 0
+#pragma kernel CSMain_VolumeInt // 1
+#pragma kernel CSMain_BreadCrumb // 2
+
+uniform uint _VolumeRes;
+uniform uint _BufferLength;
+uniform RWStructuredBuffer<uint> _buffer_DeAllocatonPool;
+uniform RWStructuredBuffer<uint2> _buffer_BreadCrumb;
+uniform RWTexture3D<uint> _volume_RInt;
+
+
+// Zeroes the deallocation pool buffer
+[numthreads(128, 1, 1)]
+void CSMain_DeAllocPool (uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < _BufferLength)
+    {
+        _buffer_DeAllocatonPool[id.x] = 0;
+    }
+}
+
+
+// Zeros RInt volume texture
+[numthreads(16, 16, 1)]
+void CSMain_VolumeInt(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < _VolumeRes && id.y < _VolumeRes)
+    {
+        for (uint i = 0; i < _VolumeRes; i++)
+        {
+            _volume_RInt[uint3(id.xy, i)] = 0;
+        }
+    }
+}
+
+// Zeroes the deallocation pool buffer
+[numthreads(512, 1, 1)]
+void CSMain_BreadCrumb(uint3 id : SV_DispatchThreadID)
+{
+    _buffer_BreadCrumb[id.x].x = 0;
+    _buffer_BreadCrumb[id.x].y = 0;
+}

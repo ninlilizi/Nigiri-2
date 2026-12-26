@@ -1,0 +1,286 @@
+﻿/// <summary>
+/// NKLI     : Nigiri - SVO Voxelization COMPUTE
+/// Copywrite: Abigail Sara Hocking of Newbury, 2020.
+/// Licence  : The Nigiri 'Bits and pieces' Licence. [v3]
+/// </summary>
+#pragma kernel CSMain // 0
+#pragma kernel CSMainClearBuffer // 1
+#pragma kernel CSMainClearMipmapCount // 2
+#pragma kernel CSMainClearVoxels // 3
+
+// Exclude for compiler hints to optimize loops
+#pragma exclude_renderers d3d11_9x
+#pragma exclude_renderers d3d9
+
+#define THREAD_COUNT_LOCALCOMPUTE 32
+#define SEARCH_RADIUS 15
+#define MIP_LEVELS 6
+
+// Include
+#include "UnityCG.cginc"
+#include "../Include/NKLI_Nigiri_MortonOrder2D.cginc"
+#include "NKLI_Nigiri_SVOVoxelizer_Functions.cginc"
+#include "NKLI_Nigiri_SVONodeColourList.cginc"
+
+// Incoming data structure - TODO: Name more appropriately
+StructuredBuffer<SVONodeColourListRelatime> _nigiri_SVO_NodeColours;
+StructuredBuffer<float3> _nigiri_SVO_NodeClear;
+
+// Colour values for sample mixing
+uniform float4 _nigiri_SVO_MeshEncode_ColourDiffuse;
+uniform float4 _nigiri_SVO_MeshEncode_ColourEmission;
+
+// Presence of textures to sample from
+uniform uint _nigiri_SVO_MeshEncode_hasMainTex;
+uniform uint _nigiri_SVO_MeshEncode_hasNormalTex;
+uniform uint _nigiri_SVO_MeshEncode_hasEmissionTex;
+
+uniform uint _nigiri_SVO_MeshEncode_hasMeshUVs;
+uniform uint _nigiri_SVO_MeshEncode_hasMeshNormals;
+
+// Keyword flags
+uniform uint _nigiri_SVO_MeshEncode_isEmissionEnabled;
+
+// Textures to sample from
+uniform Texture2D<float4> _nigiri_SVO_MeshEncode_MainTex;
+uniform Texture2D<float4> _nigiri_SVO_MeshEncode_Normal;
+uniform Texture2D<float4> _nigiri_SVO_MeshEncode_Emission;
+
+// Sampler-type of textures
+uniform uint _nigiri_SVO_MeshEncode_MainTexSampler;
+uniform uint _nigiri_SVO_MeshEncode_NormalSampler;
+uniform uint _nigiri_SVO_MeshEncode_EmissionSampler;
+
+
+uint _nigiri_VoxelListLength;
+uint _nigiri_VoxelClearListLength;
+uint _voxelImportance;
+uint _voxelStatic;
+
+uint _nigiri_ClearStaticVoxels;
+
+// SVO Queue of nodes to split
+RWStructuredBuffer<jobEntry> _nigiri_SVO_TaskQueue;
+
+// Max SVO depth
+uniform float2 _nigiri_Resolution_Factor;
+
+// Mip-filter mode
+//  0 - none
+//  1 - Averaged
+//  2 - Linear
+uniform uint _mipFilterLevelSwitch;
+
+// Sample inputs
+uniform float _emissiveIntensity;
+uniform float _shadowStrength;;
+uniform const float2 _giAreaExtents;
+
+// Shared cache of highest TTL considered for the split queue
+groupshared uint split_MaxTTL = 0;
+
+// group shared cache storage for queue de-duplication handling
+groupshared jobEntry taskCache[THREAD_COUNT_LOCALCOMPUTE];
+groupshared uint tasksAssigned;
+
+// To blend voxel colours
+groupshared float4 groupColour[THREAD_COUNT_LOCALCOMPUTE];
+groupshared float3 groupNormal[THREAD_COUNT_LOCALCOMPUTE];
+
+
+/// <summary>
+/// 0 - Encodes samples into tree
+/// </summary>
+[numthreads(THREAD_COUNT_LOCALCOMPUTE, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    // Initialize on a single thread
+    if (!thread)
+    {
+        tasksAssigned = 0;
+    }
+
+
+    SVONodeColourListRelatime ColourList = _nigiri_SVO_NodeColours[id.x];
+
+    float4 colour = (0).xxxx;
+    float3 normal = (0).xxxx;
+
+    bool hasEmission = false;
+
+    // Fetch Maintex sample
+    float4 localColour = (0).xxxx;
+    if (_nigiri_SVO_MeshEncode_hasMainTex && _nigiri_SVO_MeshEncode_hasMeshUVs)
+    {
+        localColour = GetLinearGaussianSample(_nigiri_SVO_MeshEncode_MainTex, ColourList.uv, _nigiri_SVO_MeshEncode_MainTexSampler) *  pow(_nigiri_SVO_MeshEncode_ColourDiffuse, 2.2);
+        localColour.a = min(localColour.a, 1); // Clamp alpha
+
+        groupColour[thread] = localColour;
+    }
+    else
+    {
+        localColour = pow(_nigiri_SVO_MeshEncode_ColourDiffuse, 2.2);
+        localColour.rgb *= 0.175; // We don't want to attenuate the alpha
+        localColour.a = min(localColour.a, 1); // Clamp alpha
+
+        groupColour[thread] = localColour;
+    }
+
+    // Fetch Normal sample
+    float3 localNormal = (0).xxxx;
+    if (_nigiri_SVO_MeshEncode_hasNormalTex && _nigiri_SVO_MeshEncode_hasMeshUVs)
+    {
+        if (_nigiri_SVO_MeshEncode_hasMeshNormals)
+        localNormal = UnpackNormalDXT5nm(GetLinearSample(_nigiri_SVO_MeshEncode_Normal, ColourList.uv, _nigiri_SVO_MeshEncode_NormalSampler)) * ColourList.normal;
+        else
+        localNormal = UnpackNormalDXT5nm(GetLinearSample(_nigiri_SVO_MeshEncode_Normal, ColourList.uv, _nigiri_SVO_MeshEncode_NormalSampler));
+
+        groupNormal[thread] = localNormal;
+    }
+    else if (_nigiri_SVO_MeshEncode_hasMeshNormals)
+    {
+        localNormal = ColourList.normal;
+        groupNormal[thread] = localNormal;
+    }
+
+    // Blend
+    uint normalCount = 0;
+    for (int j = 0; j < THREAD_COUNT_LOCALCOMPUTE; j++)
+    {
+        colour += groupColour[j];
+        normal += groupNormal[j];
+    }
+    colour = float4(lerp(colour.rgb / THREAD_COUNT_LOCALCOMPUTE, localColour.rgb, 0.1), localColour.a);
+    normal = lerp(normal / THREAD_COUNT_LOCALCOMPUTE, localNormal, 0.9);
+
+    // Mux in emission
+    bool isIllumination = false;
+    if (_nigiri_SVO_MeshEncode_isEmissionEnabled)
+    {
+        if (_nigiri_SVO_MeshEncode_ColourEmission.r > 0 || _nigiri_SVO_MeshEncode_ColourEmission.g > 0 || _nigiri_SVO_MeshEncode_ColourEmission.b > 0)
+        {
+            if (_nigiri_SVO_MeshEncode_hasEmissionTex)
+            {
+                colour.rgb = GetLinearSample(_nigiri_SVO_MeshEncode_Emission, ColourList.uv, _nigiri_SVO_MeshEncode_EmissionSampler).rgb *pow(_nigiri_SVO_MeshEncode_ColourEmission.rgb,2.2) * _emissiveIntensity;
+            }
+            else
+            {
+                colour.rgb = pow(_nigiri_SVO_MeshEncode_ColourEmission.rgb,2.2)  * _emissiveIntensity;
+            }
+
+            isIllumination = true;
+        }
+    }
+
+    uint earlyExit = 0;
+    uint maxTTL = 0;
+
+    // Voxels with this coordinate are skipped and early exited to avoid repeat insertion across iterations
+    if (ColourList.uv.x != 32769 && ColourList.uv.y != 32769)
+    {
+        // Only if within range
+        // Traverse the SVO, splitting and writing the sampled colour as required
+        if (!(id.x >= _nigiri_VoxelListLength))
+        {
+            taskCache[thread].type = 0;
+            taskCache[thread].targetPTR = 0;
+            earlyExit = TraverseSVOInsertVoxelColour(
+            _mipFilterLevelSwitch, ColourList.position, colour, normal, taskCache[thread], maxTTL, thread, _voxelImportance, isIllumination, _voxelStatic);
+
+            // Early exit if end of buffer reached
+            //if (_nigiri_SVO_Counters_Internal[4] >= 4096)
+            //    earlyExit = true;
+        }
+        else
+        earlyExit = true;
+    }
+    else
+    {
+        earlyExit = true;
+    }
+
+
+    if (!earlyExit)
+    {
+        // Track highest TTL
+        InterlockedMax(split_MaxTTL, maxTTL);
+    }
+
+
+    // Sync threads
+    GroupMemoryBarrierWithGroupSync();
+
+    if (!earlyExit)
+    {
+
+        // Let's prioritize higher TTLs
+        if (maxTTL != split_MaxTTL)
+        taskCache[thread].targetPTR = 0;
+
+        // First stage, run-length de-duplication
+        if (( !(!groupID.x && !thread) && taskCache[thread].targetPTR))
+        {
+            if (taskCache[thread].targetPTR == taskCache[thread - 1].targetPTR) taskCache[thread].targetPTR = 0;
+        }
+
+        /// Second stage, search
+
+        // We want to make sure the task is non-zero, except when tree is completely empty
+        if (taskCache[thread].targetPTR)
+        {
+            // Increment write position counter
+            uint dispatchCount = _nigiri_SVO_TaskQueue.IncrementCounter();
+
+            // Append to split queue it within bounds
+            //  offset is +1 because zero signifies null value
+            if (dispatchCount < 8191)
+            {
+                _nigiri_SVO_TaskQueue[dispatchCount] = taskCache[thread];
+            }
+        }
+    }
+}
+
+
+/// <summary>
+/// 1 - Clears the buffer
+/// </summary>
+[numthreads(128, 1, 1)]
+void CSMainClearBuffer(uint3 id : SV_DispatchThreadID, uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    // Reconstruct absolute thread id
+    uint threadAbs = groupID.x * THREAD_COUNT_LOCALCOMPUTE + thread;
+
+    // First thread also zeros the queue write position
+    if (!thread && !groupID.x)
+    {
+        _nigiri_SVO_Counters_Internal[4] = 0;
+    }
+}
+
+
+/// <summary>
+/// 2 - Clears the orthographic fragment counter
+/// </summary>
+[numthreads(1, 1, 1)]
+void CSMainClearMipmapCount(uint3 id : SV_DispatchThreadID)
+{
+    _nigiri_SVO_Counters_Internal[11] = 0;
+}
+
+
+/// <summary>
+/// 3 - Encodes samples into tree
+/// </summary>
+[numthreads(THREAD_COUNT_LOCALCOMPUTE, 1, 1)]
+void CSMainClearVoxels(uint3 id : SV_DispatchThreadID, uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex)
+{
+
+    // Only if within range
+    // Traverse the SVO, clearing voxels
+    if (!(id.x >= _nigiri_VoxelClearListLength))
+    {
+        // Clear
+        TraverseSVOClearVoxel(_nigiri_SVO_NodeClear[id.x], thread, _nigiri_ClearStaticVoxels);
+    }
+}

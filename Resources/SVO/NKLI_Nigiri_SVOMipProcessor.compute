@@ -1,0 +1,159 @@
+﻿/// NKLI     : Nigiri - SVO Mip Processor
+/// Copywrite: Abigail Sara Hocking of Newbury, 2020.
+/// Licence  : The Nigiri 'Bits and pieces' Licence. [v3]
+/// </summary>
+
+//
+#pragma kernel CSMain
+
+// Include
+#include "UnityCG.cginc"
+#include "NKLI_Nigiri_SVOHelpers.cginc"
+#include "NKLI_Nigiri_SVOMipProcessing.cginc"
+
+struct mipChain
+{
+	uint offset;
+	float3 worldPosition;
+	uint ttl;
+	uint parentOffset;
+	float3 t0;
+	float3 tM;
+	float3 prevT0;
+	float3 prevTM;
+};
+
+
+/// <summary>
+/// Traverses the SVO, clearing nodes as we go
+/// </summary>
+void TraverseProcessMip(float3 worldPosition, inout mipChain chain[15])
+{
+	/// Calculate initial values
+	// AABB Min/Max x,y,z
+	float3 t0 = float3(_nigiri_giAreaExtents.x, _nigiri_giAreaExtents.x, _nigiri_giAreaExtents.x);
+	float3 t1 = float3(_nigiri_giAreaExtents.y, _nigiri_giAreaExtents.y, _nigiri_giAreaExtents.y);
+
+	// Traverse tree
+	float3 tM = nullFloat3;
+	float3 prevT0 = nullFloat3;
+	float3 prevTM = nullFloat3;
+	uint offset = 0;
+	uint relOffset = 0;
+	uint parentOffset = 0;
+	uint trustedTTL = _nigiri_MaxDepth;
+
+	uint mipTTL = _nigiri_MaxMipTTL;
+
+	[loop]
+	for (uint currentDepth = 0; currentDepth < _nigiri_MaxDepth + 1; ++currentDepth)
+	{
+		relOffset = _nigiri_SVO_PTR_RO[offset];
+
+		// Populate mip chain array
+		if (trustedTTL < _nigiri_MaxMipTTL)
+		{
+			chain[mipTTL].offset = offset;
+			chain[mipTTL].worldPosition = worldPosition;
+			chain[mipTTL].ttl = trustedTTL;
+			chain[mipTTL].parentOffset = parentOffset;
+			chain[mipTTL].t0 = t0;
+			chain[mipTTL].tM = tM;
+			chain[mipTTL].offset = offset;
+			chain[mipTTL].prevT0 = prevT0;
+			chain[mipTTL].prevTM = prevTM;
+			mipTTL--;
+		}
+
+		// Middle of node coordinates
+		tM = float3(0.5 * (t0.x + t1.x), 0.5 * (t0.y + t1.y), 0.5 * (t0.z + t1.z));
+
+		// Get child offset and extents
+		uint childIndex = SelectChildExtents(worldPosition, t0, t1, tM);
+
+		// If no children then tag for split queue consideration
+		if (!relOffset)
+		{
+			// Early exit
+			return;
+		}
+		else
+		{
+			// Store previous offset for mip-map queue
+			parentOffset = offset;
+
+			// Track parent extents for linear mip map generation
+			prevT0 = t0;
+			prevTM = tM;
+
+			// We're authoritative over the stored TTL. Verify as we go.
+			trustedTTL--;
+
+			// Reconstruct absolute offset
+			offset = GetAbsoluteOffset(relOffset, childIndex);
+		}
+	}
+
+	// Early exit next stage as nothing found
+	return;
+}
+
+
+// Sets occupancy for world position
+inline void set_occupancy_bitmap(float3 world_position)
+{
+	// Calculate bitmap coordinate
+	const uint3 bitmap_coord = float3(
+		floor(world_position.x / _nigiri_SVO_bitmapNodeSize) + _nigiri_SVO_bitmapHalfResolution,
+		floor(world_position.y / _nigiri_SVO_bitmapNodeSize) + _nigiri_SVO_bitmapHalfResolution,
+		floor(world_position.z / _nigiri_SVO_bitmapNodeSize) + _nigiri_SVO_bitmapHalfResolution);
+
+	// Convert to linear index
+	const uint bitmap_index = GetBitmapIndex(bitmap_coord);
+
+	// Set bit
+	InterlockedOr(_nigiri_SVO_OccupancyBitmap[floor(bitmap_index / 32)], 1 << (bitmap_index % 32));
+}
+
+
+[numthreads(32,1,1)]
+void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupID : SV_GroupID, int thread : SV_GroupIndex)
+{
+	// Fetch entry
+	SVOMipQueue mipQueueItem = _nigiri_SVO_MipQueue[id.x];
+
+	// Only if non-zero entry
+	if (mipQueueItem.worldPosition.x || mipQueueItem.worldPosition.y || mipQueueItem.worldPosition.z)
+	{
+		// Initialize array
+		mipChain chain[15];
+		for (uint y = 0; y < 15; ++y)
+		{
+			chain[y].offset = 0;
+			chain[y].worldPosition = (0).xxx;
+			chain[y].ttl = 0;
+			chain[y].parentOffset = 0;
+			chain[y].t0 = (0).xxx;
+			chain[y].tM = (0).xxx;
+			chain[y].offset = 0;
+			chain[y].prevT0 = (0).xxx;
+			chain[y].prevTM = (0).xxx;
+		}
+
+		// Traverse tree, populating array
+		TraverseProcessMip(mipQueueItem.worldPosition, chain);
+
+		// Process mip chain
+		for (uint i = 0; i < _nigiri_MaxMipTTL; ++i)
+		{
+			ProcessMipMapDirect(chain[i].offset, chain[i].worldPosition, chain[i].ttl, chain[i].parentOffset, chain[i].t0, chain[i].tM, chain[i].prevT0, chain[i].prevTM);
+		}
+
+		// Set occupancy bitmap
+		set_occupancy_bitmap(mipQueueItem.worldPosition);
+
+		// Zero entry
+		mipQueueItem.worldPosition = (0).xxx;
+		_nigiri_SVO_MipQueue[id.x] = mipQueueItem;
+	}
+}

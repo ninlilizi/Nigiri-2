@@ -1,0 +1,625 @@
+﻿#pragma kernel PathTrace
+
+// Exclude for compiler hints to optimize loops
+#pragma exclude_renderers d3d11_9x
+#pragma exclude_renderers d3d9
+
+//Includes
+
+#include "../SVO/NKLI_Nigiri_SVOHelpers.cginc"
+#include "../SVO/NKLI_Nigiri_SVOMipProcessing.cginc"
+#include "UnityCG.cginc"
+#include "NKLI_RAY_Variables.cginc"
+
+#include "SVO_Trace_DD.cginc"
+#include "NKLI_RAY_Lights.cginc"
+
+
+uint _NoiseFrame;
+Texture2D<float4> _AlphaMask;
+Texture2D<float4> _PreviousMotion;
+Texture2D<float4> _BackFaceDepthTex;
+Texture2D<float4> _CameraMotionVectorsTexture;
+
+SamplerState _LinearRepeat;
+SamplerState _PointRepeat;
+
+float4x4 _CameraInverseProjectionPrevL;
+float4x4 _CameraInverseProjectionPrevR;
+
+float4x4 ProjectionMatrixInverse;
+float4x4 ProjectionPrevInverse;
+float4x4 CameraToWorldPrev;
+float4x4 CameraToWorld;
+float TemporalBlend;
+
+
+struct CS_INPUT
+{
+    uint3 Gid : SV_GroupID;
+    uint3 GTid : SV_GroupThreadID;
+    uint3 DTid : SV_DispatchThreadID;
+    uint GI : SV_GroupIndex;
+};
+
+int screenWidth;
+int screenHeight;
+
+float roughnessToApertureAngle(float roughness)
+{
+    roughness = clamp(roughness, 0.0, 1.0);
+    //// #if 1
+    //return tan(0.0003474660443456835 + (roughness * (1.3331290497744692 - (roughness * 0.5040552688878546)))); // <= used in the 64k
+    // #elif 1
+    //return tan(acos(pow(0.244, 1.0 / (clamp(2.0 / max(1e-4, (roughness * roughness)) - 2.0, 4.0, 1024.0 * 16.0) + 1.0))));
+    // #else
+    return clamp(tan((PI * (0.5 * 0.75)) * max(0.0, roughness)), 0.00174533102, 3.14159265359);
+    //#endif
+}
+
+
+
+
+// Traces a ray starting from the current voxel in the reflected ray direction and accumulates color Using in reflection.
+// Used for pathtracing and reflection
+
+
+float RayTraceDepth(Ray ray, float3 pixelNormal, float aperture, int allowMips, float roughness, float rayStep, float rayOffset, float3 noise)
+{
+
+    float alpha = 0;
+    
+    float3 currentPosition = (0).xxx;
+
+    float dist = nodeDiameter/2.0;
+
+    float inrayStep = max(rayStepReflection,0.55);
+
+    float3 startPosition = ray.position;   
+
+
+    float mip;
+    float skyVisibility = 1.0;
+    // Restart traversal
+    float3 t0 = { 0, 0, 0 };
+    float3 t1 = { 0, 0, 0 };
+    
+    float3 visibleFace;
+
+    // if (!intersect(startPosition, ray.direction, 0, 1))
+    // return(0).xxxx;
+
+    visibleFace.x = (ray.direction.x < 0.0) ? 1 : 0;
+    visibleFace.y = (ray.direction.y < 0.0) ? 3 : 2;
+    visibleFace.z = (ray.direction.z < 0.0) ? 5 : 4;
+    bool entered_svo = false;
+    float fi;
+    maximumIterationsReflection = (int)(lerp(uint(maximumIterationsReflection) / uint(20), maximumIterationsReflection, (roughness)));
+
+    while (dist <maximumIterationsReflection  && skyVisibility > 0)
+    {
+        // if (!intersect(currentPosition, ray.direction, 0, 1))
+        // break;
+        fi = ((float)dist) / (float)maximumIterationsReflection;
+        float diameter = max(nodeDiameter, 2.0f * tan(aperture) * dist);
+        //
+        float coneSize = diameter/nodeDiameter ;
+        mip = floor(coneSize);
+        mip = min(mip, 5);
+        
+
+        currentPosition = startPosition + (ray.direction * dist);
+        if (!in_svo(currentPosition))
+        {
+            if (entered_svo)
+            break;
+        }
+        else
+        entered_svo = true;
+
+        float keepWithin  = _shadowDistanceNear/2.0;
+        float keepWithinFar  = _shadowDistanceFar/2.0;
+        float interval = nodeSize;                                             //The interval at which the voxel volume will be "locked" in world-space
+
+        float3 voxelSpaceOrigin = float3(round(currentPosition.x / interval) * interval, round(currentPosition.y / interval) * interval, round(currentPosition.z / interval) * interval);
+        
+
+        uint3 idxx =  textureSpaceFromWorlPos(currentPosition, _ShadowTextureWidth, _shadowDistanceNear);
+        uint3 idxx2 =  textureSpaceFromWorlPos(currentPosition, _ShadowTextureFarWidth, _shadowDistanceFar);
+        
+        
+        bool x  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithin) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithin);
+        bool y  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithin )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithin);
+        bool z  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithin) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithin);
+        
+        bool isWithinSmallArea = (x&&y&&z);
+        
+
+        
+        bool x2  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithinFar) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithinFar);
+        bool y2  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithinFar )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithinFar);
+        bool z2  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithinFar) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithinFar);
+        
+
+        bool isWithinLargerArea = (x2&&y2&&z2);
+
+        bool isOnlyinOuterRing = isWithinLargerArea && !isWithinSmallArea;
+        bool isOutsideLargerArea = !isWithinLargerArea;
+        float voxelalpha = 0;
+        if(isWithinSmallArea)
+        voxelalpha = _ShadowTexture.SampleLevel(_LinearClamp,(float3)idxx/_ShadowTextureWidth,mip).a;
+        else if(isWithinLargerArea){
+            voxelalpha = _ShadowTextureFar.SampleLevel(_LinearClamp,(float3)idxx2/_ShadowTextureFarWidth,mip).a;
+        }
+        else{
+            voxelalpha = GetVoxelAlphaSVO(currentPosition,visibleFace,  allowMips ? mip : 0, 0, t0, t1);
+
+            //   voxelalpha = GetVoxelColourSVO(currentPosition, allowMips ? mip : 0,isEmission, t0, t1);
+            
+        }
+
+
+
+        float occlusion = skyVisibility;
+        
+
+        if (((occlusion) < 1))
+        {            
+            //if (depthStopOptimizationReflection)
+            {
+                break;
+            }
+        }    
+        skyVisibility *= pow((1.0-(voxelalpha) * 0.5),(lerp(1.0, 2.0, aperture)));
+
+        dist += (diameter*0.5)*inrayStep;
+
+
+    }
+    
+    float depth = distance(ray.origin, currentPosition);
+    // ray.direction =normalize(voxelNormal*2.0-1.0);
+    return depth;
+}
+
+
+
+int _ShadowCones;
+float4 RayTrace(Ray ray, float3 pixelNormal, float aperture, int allowMips, float roughness, float rayStep, float rayOffset, float3 noise)
+{
+
+    float alpha = 0;
+
+    float3 accumulatedColor = (0).xxx;
+
+    float3 currentPosition = (0).xxx;
+    float4 currentVoxelInfo = float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float dist = 0;
+
+    float inrayStep = max(rayStepReflection,0.5);
+
+    float3 startPosition =  ray.position;
+
+
+    float mip;
+    float skyVisibility = 1;
+
+    // Restart traversal
+    uint recentPTR = 0;
+    uint recentTTL = 0;
+    float3 t0 = { 0, 0, 0 };
+    float3 t1 = { 0, 0, 0 };
+    
+    float3 visibleFace;
+
+    // if (!intersect(startPosition, ray.direction, 0, 1))
+    // return(0).xxxx;
+
+
+    //coneShadowAperture=0;
+    shadowDistance  = 6;
+
+    visibleFace.x = (ray.direction.x < 0.0) ? 1 : 0;
+    visibleFace.y = (ray.direction.y < 0.0) ? 3 : 2;
+    visibleFace.z = (ray.direction.z < 0.0) ? 5 : 4;
+    bool entered_svo = false;
+    float fi;
+    
+    const float phi = 1.618033988;
+    const float gAngle = phi * PI * 1.0;
+    float4 directLight = 0;
+    float3 skyColor = (GetSkyColor(ray))*_skyInjection;
+    // maximumIterationsReflection = _nigiri_giAreaSize/2.0;
+    maximumIterationsReflection = (int)(lerp(uint(maximumIterationsReflection) / uint(5), maximumIterationsReflection, (roughness)));
+    float shadowStepSize = nodeDiameter;
+    float adjustedNodeSize = lerp(nodeSize, 1.0f, 0.5f);
+    float voxelalpha = 0;
+    while (dist <maximumIterationsReflection  && skyVisibility > 0.0)
+    {
+        // if (!intersect(currentPosition, ray.direction, 0, 1))
+        // break;
+        fi = ((float)dist) / (float)maximumIterationsReflection;
+        float diameter = max(nodeDiameter, 2.0f * tan(aperture) * dist);
+        //
+        float coneSize = diameter/nodeDiameter ;
+        mip = floor(coneSize);
+        mip = min(mip, 5);
+        
+
+        currentPosition = startPosition + (ray.direction * dist);
+        if (!in_svo(currentPosition))
+        {
+            if (entered_svo)
+            break;
+        }
+        else
+        entered_svo = true;
+        uint isEmission = 0;
+        
+        
+        float keepWithin  = _ShadowTextureWidth*0.5*(nodeSize*0.5);
+        //_shadowDistanceNear/2.0;
+        float keepWithinFar  = _ShadowTextureFarWidth*0.5*(nodeSize);
+
+        
+
+        // float keepWithin  = _shadowDistanceNear/2.0;
+        // float keepWithinFar  = _shadowDistanceFar/2.0;
+        //    float interval = nodeSize;                                             //The interval at which the voxel volume will be "locked" in world-space
+
+        //    float3 voxelSpaceOrigin = float3(round(currentPosition.x / interval) * interval, round(currentPosition.y / interval) * interval, round(currentPosition.z / interval) * interval);
+        
+
+        uint3 idxx =  textureSpaceFromWorlPos(currentPosition, _ShadowTextureWidth, _shadowDistanceNear);
+        uint3 idxx2 =  textureSpaceFromWorlPos(currentPosition, _ShadowTextureFarWidth, _shadowDistanceFar);
+        
+        
+        bool x  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithin) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithin);
+        bool y  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithin )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithin);
+        bool z  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithin) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithin);
+        
+        bool isWithinSmallArea = (x&&y&&z);
+        
+
+        
+        bool x2  = currentPosition.x < (VoxelSpaceOrigin.x + keepWithinFar) && currentPosition.x > (VoxelSpaceOrigin.x - keepWithinFar);
+        bool y2  = currentPosition.y < (VoxelSpaceOrigin.y + keepWithinFar )&& currentPosition.y > (VoxelSpaceOrigin.y - keepWithinFar);
+        bool z2  = currentPosition.z < (VoxelSpaceOrigin.z + keepWithinFar) && currentPosition.z > (VoxelSpaceOrigin.z - keepWithinFar);
+        
+
+        bool isWithinLargerArea = (x2&&y2&&z2);
+
+        bool isOnlyinOuterRing = isWithinLargerArea && !isWithinSmallArea;
+        bool isOutsideLargerArea = !isWithinLargerArea;
+        if(isWithinSmallArea)
+        directLight = _ShadowTexture.SampleLevel(_LinearClamp,(float3)idxx/_ShadowTextureWidth,mip);
+        else if(isWithinLargerArea){
+            directLight = _ShadowTextureFar.SampleLevel(_LinearClamp,(float3)idxx2/_ShadowTextureFarWidth,mip);
+        }
+        else{
+            // directLight = GetVoxelColourSVO(currentPosition, allowMips ? mip : 0,isEmission, t0, t1);
+            // diameter*=2.0f;
+        }
+
+        voxelalpha = directLight.a;
+
+        
+        
+        float falloff = pow(fi,2.0);
+        float skyfalloff = pow(fi,3.0);
+        float occlusion = skyVisibility;
+
+        accumulatedColor += ((directLight)*sunLightInjection)*occlusion*falloff;
+        skyVisibility *= pow(saturate(1.0-(voxelalpha)*(coneSize+1.0)),(lerp(1.0, 2.0, aperture)));
+        
+        if (((skyVisibility) < 1.0))
+        {            
+            if (depthStopOptimizationReflection)
+            {
+                break;
+            }
+        }    
+        
+        dist += (diameter/2.0)*inrayStep;
+
+
+    }
+
+    float3 voxelNormal = (0).xxx;
+    //GetVoxelNormalSVOFromOffset(currentPosition,visibleFace,  allowMips ? 2 : 0, 0, t0, t1, recentPTR);
+    float depth = distance(ray.origin, currentPosition);
+    // alpha = saturate(alpha);
+    ray.position = currentPosition;
+    // ray.direction =normalize(voxelNormal*2.0-1.0);
+    ray.origin = currentPosition;
+    accumulatedColor*= BalanceGain;
+
+    accumulatedColor+=skyColor*fi*max(skyVisibility, 0.1f);
+
+    return float4(saturate(accumulatedColor),depth);
+}
+
+float4 ComputeReflection(Ray ray, float4 metallic, float3 normal, bool onlyDepth)
+{
+    float roughness = metallic.a;
+    float aperture = roughnessToApertureAngle(1.0 - roughness);
+    float3 reflectedRayDirection =reflect(ray.direction, (normal));
+    float3 orginalReflectedRay = reflectedRayDirection;
+
+    float4 reflection = (0).xxxx;
+
+    float3 noise = _BlueNoise[_NoiseCoord];
+    float alpha = SmoothnessToPhongAlpha(metallic.a);
+    
+    float3 fresnel = pow(saturate(dot(ray.direction.xyz, reflectedRayDirection.xyz)) * (metallic.a * 0.5 + 0.5), 0.5);
+    fresnel = lerp(fresnel, (1.0).xxx, metallic.a);
+    fresnel *= saturate(metallic.a);
+    // reflectedRayDirection = SampleHemisphereBlueNoise(reflectedRayDirection.xyz, alpha, noise);
+    // reflectedRayDirection *= dot(reflectedRayDirection, normal) < 0 ? -1 : 1;
+    // reflectedRayDirection = normalize(reflectedRayDirection + orginalReflectedRay);
+
+
+
+    bool hit = false;
+    
+    ray.origin = ray.position;
+    ray.direction = reflectedRayDirection;
+
+    
+    if(onlyDepth || metallic.a==0){
+        float  depth = RayTraceDepth(ray, normal, aperture, 1, metallic.a,rayStepReflection, rayOffsetReflection,noise);
+        reflection = float4((0).xxx,depth);
+    }
+    else{
+        reflection = RayTrace(ray, normal, aperture, 1, metallic.a, rayStepReflection, rayOffsetReflection,noise) ;
+    }
+    
+    
+    
+    reflection.rgb = reflection.rgb *fresnel;
+    
+    return float4(max(0, reflection.rgb*metallic.a),reflection.a);
+}
+
+float3 fireflyRejectionClamp(float3 radiance, float3 maxRadiance)
+{
+    return max(radiance, maxRadiance);
+}
+
+float4 TraceSpecular (Ray ray, float3 worldPos, float depth, bool shouldRenderPixel){
+    if (DoReflections || _visualizeReflections)
+    {
+        float3 dir = ray.direction;
+
+        float4 metallic = _CameraGBufferTexture1.SampleLevel(_LinearClamp, samplerUVGlobal,0);
+        float3 worldSpaceNormal = (_CameraGBufferTexture2.SampleLevel(_LinearClamp, samplerUVGlobal,0).rgb * 2.0 - 1.0);
+        //  float3 emission = (_CameraGBufferTexture3.SampleLevel(_LinearClamp, samplerUVGlobal,0).rgb);
+        rayOffsetReflection = max(rayOffsetReflection, nodeDiameter) ;
+        //Reset Ray Position and Origin to World Space
+        ray.position = worldPos + worldSpaceNormal*rayOffsetReflection*(nodeDiameter);
+        float4 reflection = ComputeReflection(ray, metallic, worldSpaceNormal, !shouldRenderPixel);            
+        return reflection;
+    }
+    else{
+        return float4((0).xxx, 1);
+        
+    }
+
+}
+
+
+float3 debugDirection;
+
+[numthreads(8, 8, 1)]
+void PathTrace(CS_INPUT input, uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex)
+{
+
+    output.GetDimensions(width, height);
+
+    //output.GetDimensions(width, height);
+
+    if (input.DTid.x < (uint)width && input.DTid.y < (uint)height)
+    {
+        float2 samplerCoords;
+        GenerateUV(output, input.DTid.xy,samplerCoords);
+
+        // float2 blueNoiseCoord;
+        // GenerateUV(_BlueNoise, input.DTid.xy,blueNoiseCoord);
+        // float2 samplerCoords2;
+        // GenerateUV(_PreviousMotion, input.DTid.xy,samplerCoords2);
+        float4 L = (0).xxxx;
+        
+        _NoiseCoord = uint2(uint(input.DTid.x)%(_BlueNoiseWidth), uint(input.DTid.y)%(_BlueNoiseWidth));
+        float3 wPos;
+        float3 direction;
+        float depth;
+        float lineyedepth;
+        GenerateVectors(samplerCoords,wPos, direction, depth,lineyedepth);
+        Ray ray = MakeRay(wPos, direction);       
+        bool shouldRenderPixel = true;   
+        float3 blueNoise = _BlueNoise
+        //.SampleLevel(_LinearRepeat, blueNoiseCoord,0);
+        [_NoiseCoord];     
+
+        float3 worldSpaceNormal = (_CameraGBufferTexture2.SampleLevel(_LinearClamp, samplerUVGlobal,0).rgb * 2.0 - 1.0);
+        // ray.direction = reflect(ray.direction, worldSpaceNormal);
+        float4 ris = (0).xxxx;
+        
+        float alpha;
+        bool forceTrace = false;
+
+        bool earlyOut = false;
+        float2 reproject;
+        bool clear = false;
+        Ray depthRay = ray;
+        depthRay.direction = reflect(depthRay.direction, worldSpaceNormal);
+        
+        
+        float depthTrace = 0;
+        // ComputeDepth(depthRay, 1, 1, worldSpaceNormal);
+        shouldRenderPixel = ShouldRender(input.DTid.xy, lineyedepth,blueNoise);    
+        // float2 reproject;
+        
+
+        //  if(shouldRenderPixel)
+        {
+            L = TraceSpecular(ray, wPos, lineyedepth,shouldRenderPixel); 
+            // L =// L;
+            // lerp(L, ris ,saturate(0.85-alpha));
+            depthTrace= L.a;
+            alpha = 1;
+        }
+        //     GroupMemoryBarrierWithGroupSync();
+
+        // else{
+
+            
+            //     L = ris;
+            
+        // }
+
+        //{
+            //ris.a = depthTrace;
+            
+
+            // {
+
+                float4 motion = _CameraMotionVectorsTexture.SampleLevel(_LinearClamp, samplerCoords,0);
+                reproject = samplerCoords-motion.xy;
+                
+                depth  = GetDepthTexture(samplerCoords);
+
+
+                //float depth = GetDepth(uv, 0);
+                // float unityPrevDepth = GetDepthTexture(samplerCoords + motion);
+                // float hitDepth = depthTrace;
+
+                // float2 reflectionCameraVelocity = CalculateMotion(hitDepth, samplerCoords);
+                float2 hitCameraVelocity = CalculateMotion(wPos+ray.direction* (depthTrace));
+                float2 cameraVelocity =1.0f;
+                //CalculateMotion(wPos);
+                // float2 hitUnityVelocity = CalculateMotion(wPos+depthRay.direction* (depthTrace));
+
+                // float2 velocityDiff = cameraVelocity - motion;
+
+                // float2 hitVelocityDiff = hitCameraVelocity - hitUnityVelocity;
+                // float objectVelocityMask = saturate(dot(velocityDiff, velocityDiff) );
+                // float hitObjectVelocityMask = saturate(dot(hitVelocityDiff, hitVelocityDiff) );
+                // float2 objectVelocity = motion * objectVelocityMask;
+                // float2 hitObjectVelocity = hitUnityVelocity * hitObjectVelocityMask;
+
+                // float2 reflectVelocity = lerp(lerp(reflectionCameraVelocity, hitObjectVelocity, hitObjectVelocityMask), objectVelocity, objectVelocityMask);
+                // float2 velocity = reflectVelocity;
+
+
+
+                float newDepth = depth;
+
+                #if defined(UNITY_REVERSED_Z)
+                    newDepth = 1.0 - depth;
+                #endif
+                float4 currentPos = float4(samplerCoords.x * 2.0 - 1.0, samplerCoords.y * 2.0 - 1.0, newDepth * 2.0 - 1.0, 1.0);
+                
+                float4 fragpos = mul(ProjectionMatrixInverse, currentPos);
+                fragpos = mul(CameraToWorld, fragpos); 
+                fragpos /= fragpos.w;
+
+                float4 thisWorldPosition =fragpos;
+                wPos = fragpos;
+
+                
+                float2 reprojCoord = samplerCoords-(hitCameraVelocity*cameraVelocity);
+                
+                
+                float4 prevGIRepro = 
+                
+                output.SampleLevel(_LinearClamp, samplerCoords-(hitCameraVelocity*cameraVelocity),0);
+
+
+
+                ris = prevGIRepro;
+                float prevDepth = prevGIRepro.w;
+                #if defined(UNITY_REVERSED_Z)
+                    prevDepth = 1.0 - prevDepth;
+                #endif
+
+                float4 previousWorldPosition = mul(ProjectionPrevInverse, float4(reprojCoord.xy * 2.0 - 1.0, prevDepth * 2.0 - 1.0, 1.0));
+                previousWorldPosition = mul(CameraToWorldPrev, previousWorldPosition);
+                previousWorldPosition /= previousWorldPosition.w;
+
+                float outOfScreen = (any(reproject < 0) + any(reproject > 1));
+                float motionLength = length(reproject)*2.0;
+                float blendWeight = TemporalBlend;
+                //  TemporalBlend = 0.9f;
+                float posSimilarity = saturate(1.0 - (distance(previousWorldPosition.xyz, thisWorldPosition.xyz) * 1.0+outOfScreen));
+                blendWeight = lerp(1.0, blendWeight, posSimilarity);
+
+                alpha = blendWeight;
+                if(posSimilarity <(TemporalBlend)){
+                    //  setDepth = 1;
+                    forceTrace = true;
+                    ris = (0).xxxx;
+                }
+                if(_AgressiveTemporalTrace&&posSimilarity>0.95)
+                {
+                    forceTrace = false;
+                    shouldRenderPixel = false;
+                    //  ris = (0).xxxx;
+
+                }
+                
+            // }
+
+
+            
+            // shouldRenderPixel = true;
+            
+
+            if(_visualiseRayBudget){
+                float3 renderPixelColor = float3(0,shouldRenderPixel,0);
+                _ReflectionTexture[input.DTid.xy] =float4(renderPixelColor,depth);
+                return;
+            }
+
+            if(forceTrace && !shouldRenderPixel) {
+                //   shouldRenderPixel = true;
+                //  amountOfCones++;
+                L = TraceSpecular(ray, wPos, lineyedepth, true); 
+                
+            }
+
+            // if(shouldRenderPixel){
+                //     L = TraceSpecular(ray, wPos, lineyedepth); 
+                //     // L =// L;
+                //     // lerp(L, ris ,saturate(0.85-alpha));
+            // }
+            // else{
+                
+                //     L = ris;
+                //     //ris.a = depthTrace;
+            // }
+            // else{
+                //     L= ris;
+            // }
+            // L = lerp(ris, L, (alpha));
+            
+
+            {
+                ris = float4(L.rgb,depth);
+                //ris = float4(, 1);
+                
+            }
+            
+            GroupMemoryBarrierWithGroupSync();
+            
+            
+            _ReflectionTexture[input.DTid.xy] = ris;
+            
+            
+            
+        }
+
+
+    }
+

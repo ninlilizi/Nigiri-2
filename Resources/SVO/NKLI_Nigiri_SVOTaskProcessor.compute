@@ -1,0 +1,234 @@
+﻿/// <summary>
+/// NKLI     : Nigiri - SVO Node split queue processor
+/// Copywrite: Abigail Sara Hocking of Newbury, 2020.
+/// Licence  : The Nigiri 'Bits and pieces' Licence. [v3]
+/// </summary>
+#pragma kernel SingleThreadTaskProcessor
+
+// Exclude for compiler hints to optimize loops
+#pragma exclude_renderers d3d11_9x
+#pragma exclude_renderers d3d9
+
+#define THREAD_GROUP_SIZE_PARALLEL 8
+
+// Include
+#include "../Include/NKLI_Nigiri_MortonOrder3D.cginc"
+#include "NKLI_Nigiri_SVOVoxelizer_Functions.cginc"
+
+// Volume containing reverse references back to SVO node
+uniform RWTexture3D<uint> _nigiri_SVO_Brick_NodeRefRW;
+
+// SVO Queue of nodes to split
+RWStructuredBuffer<jobEntry> _nigiri_SVO_TaskQueue;
+// Pool of deallocated bricks
+uniform RWStructuredBuffer<uint> _nigiri_DeAllocationPool;
+
+// SVO pointer buffer
+uniform RWStructuredBuffer<uint> _nigiri_SVO_PTR;
+
+// Max tree nodes
+uniform const uint _nigiri_SVO_MaxNodes;
+
+
+inline bool TestTargetNode(uint ptr)
+{
+	SVONode node = _nigiri_SVO[ptr];
+    uint nodePTR = _nigiri_SVO_PTR[ptr];
+
+	if (nodePTR | node.packedMeta | node.mipReference != 0)
+		return false;
+	else
+		return true;
+}
+
+
+inline uint assignBrick(out uint3 brickCoord)
+{
+    uint counter = 0;
+    brickCoord = (0).xxx;
+
+    // We get the pool position and decrement if non-zero
+    counter = _nigiri_SVO_Counters_Internal[9];
+    if (counter)
+    {
+        InterlockedAdd(_nigiri_SVO_Counters_Internal[9], -1);
+
+        // Attempt to fetch a brick from the pool
+        const uint pooledBrick = _nigiri_DeAllocationPool[counter];
+
+        // We want to zero this for safety
+        _nigiri_DeAllocationPool[counter] = 0;
+
+        // Only if the pool value was non-zero
+        if (pooledBrick)
+        {
+            // Convert index to 3d coordinate
+            //uint3 mortonBrick = GetVolumeCoord(pooledBrick);
+            uint3 mortonBrick = morton3D_Magicbits_Decode(pooledBrick);
+
+            // Ensure brick has no reverse reference.
+            if (!_nigiri_SVO_Brick_NodeRefRW[mortonBrick])
+            {
+                brickCoord = mortonBrick;
+                return 1;
+            }
+            else // This shouldn't happen as is technically an error condition
+            {
+                // Get reverse brick coordinate
+                uint3 reverseBrick = _nigiri_SVO[_nigiri_SVO_Brick_NodeRefRW[mortonBrick]].GetMipmapCoord();
+
+                // If the forward and reverse brick coordinates do not match
+                if (!(!(reverseBrick.x ^ mortonBrick.x) && !(reverseBrick.y ^ mortonBrick.y) && !(reverseBrick.z ^ mortonBrick.z)))
+                {
+                    // Remove the reverse reference to not cause a deadlock
+                    _nigiri_SVO_Brick_NodeRefRW[mortonBrick] = 0;
+
+                    // Add the brick back to the pool
+                    _nigiri_DeAllocationPool[counter] = pooledBrick;
+                    InterlockedAdd(_nigiri_SVO_Counters_Internal[9], 1);
+                }
+            }
+            return 0;
+        }
+
+        return 0;
+    }
+
+    if (_nigiri_SVO_Counters_Internal[2] < _nigiri_SVO_Counters_Internal[8] && !counter)
+    {
+        // Otherwise assign one
+        uint brickIndex;
+        InterlockedAdd(_nigiri_SVO_Counters_Internal[2], 1, brickIndex);
+
+        // Get coordinates
+        //uint3 mortonBrick = GetVolumeCoord(brickIndex);
+        const uint3 mortonBrick = morton3D_Magicbits_Decode(brickIndex);
+
+        // Ensure brick has no reverse reference.
+        if (!_nigiri_SVO_Brick_NodeRefRW[mortonBrick])
+        {
+            brickCoord = mortonBrick;
+            return 1;
+        }
+        else // Otherwise, purely for leak prevention
+        {
+            // Get reverse reference
+            uint reverse = _nigiri_SVO_Brick_NodeRefRW[mortonBrick];
+
+            // Add the brick to the pool
+            uint counter = 0;
+            InterlockedAdd(_nigiri_SVO_Counters_Internal[9], 1, counter);
+            _nigiri_DeAllocationPool[counter] = brickCoord;
+        }
+    }
+
+    return 0;
+}
+
+
+[numthreads(1, 1, 1)]
+void SingleThreadTaskProcessor(uint3 id : SV_DispatchThreadID, uint3 groupID : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    // We single thread this to avoid race overallocation.
+    //  TODO: Find a more efficient solution
+    if (thread == 0 && groupID.x == 0)
+    {
+        uint counter = 0;
+
+        [loop]
+        for (uint writeLoop = 0; writeLoop < 8192; ++writeLoop)
+        {
+            const uint queuePosition = _nigiri_SVO_TaskQueue.DecrementCounter();
+
+            // Get node target pointer
+            jobEntry targetTask = _nigiri_SVO_TaskQueue[queuePosition];
+
+            // Only do this if we have a task type set
+            if (targetTask.type)
+            {
+                // Bit-shift to avoid upstream corruption
+                uint targetPointer = targetTask.targetPTR;
+                uint taskType = targetTask.type;
+
+                switch (targetTask.type)
+                {
+                case 1: // Split
+                    if (targetTask.targetPTR)
+                    {
+                        // Adjust back to absolute
+                        targetTask.targetPTR--;
+
+                        // Unpack traversal node to be split
+                        SVONode svoNodeToSplit = _nigiri_SVO[targetTask.targetPTR];
+                        uint nodePTR = _nigiri_SVO_PTR[targetTask.targetPTR];
+
+                        // This is here temp to support both node structures in-situ
+                        //  TODO - Roll into below branch after removal of old structure
+                        uint writePosition = 0;
+
+                        //uint _ttl = svoNodeToSplit.GetTTL();
+
+                        // Final sanity check before modifying tree
+                        if (!nodePTR && (_nigiri_SVO_Counters_Internal[0] < _nigiri_SVO_MaxNodes))
+                        {
+                            // Get write position
+                            InterlockedAdd(_nigiri_SVO_Counters_Internal[0], 8, writePosition);
+
+                            // pack traversal node to write
+                            SVONode svoNodeToWrite;
+                            svoNodeToWrite.Intialize();
+
+                            // write new traversal nodes without bricks assigned
+                            _nigiri_SVO[writePosition] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 1] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 2] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 3] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 4] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 5] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 6] = svoNodeToWrite;
+                            _nigiri_SVO[writePosition + 7] = svoNodeToWrite;
+
+                            // Update split node
+                            _nigiri_SVO[targetTask.targetPTR] = svoNodeToSplit;
+                            _nigiri_SVO_PTR[targetTask.targetPTR] = writePosition;
+                        }
+                    }
+                    break;
+                case 2: // Assign brick
+                    if (targetTask.targetPTR)
+                    {
+                        // Adjust back to absolute
+                        targetTask.targetPTR--;
+
+                        // Retrieve node
+                        SVONode nodeA = _nigiri_SVO[targetTask.targetPTR];
+
+                        // Final sanity check before modifying tree
+                        if (!nodeA.mipReference)
+                        {
+                            uint3 brickCoord = 0;
+                            if (assignBrick(brickCoord))
+                            {
+                                // Store coordinate in SVO
+                                nodeA.SetMipmapCoord(brickCoord);
+
+                                // Flag for neighbour searching
+                                //nodeA.SetNeedNeighbourSearchLocal();
+
+                                // Store node reference in brick
+                                _nigiri_SVO_Brick_NodeRefRW[brickCoord] = targetTask.targetPTR;
+
+                                // Store node
+                                _nigiri_SVO[targetTask.targetPTR] = nodeA;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+
+            // Exit the loop if we've reached position zero
+            if (queuePosition == 0) break;
+        }
+    }
+}
