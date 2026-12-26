@@ -1,3 +1,5 @@
+<h3>This project has been deprecated in favour of Nigiri-NG, a fully DXR based ray-tracing engine</h3>
+
 <h3>Be aware the documentation for this project is stored in the Wiki of the Nigiri-1 repo found here https://github.com/ninlilizi/Nigiri-1/wiki</h3>
 
 <p align="center" style="display: inline-block;">
