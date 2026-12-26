@@ -1,4 +1,6 @@
-<p align="center" style="display: inline-block;"><img height="225px" width="900px" src="https://nkli.net/Files/Nigiri-2/Images/Promotional/Nigiri%20cover%20header%20-%20Github.png"></p>
+<h3>Be aware the documentation for this project is stored in the Wiki of the Nigir-1 repo [Nigiri-2 can be found here](https://github.com/ninlilizi/Nigiri-1/wiki) </h3>
+
+<p align="center" style="display: inline-block;"><img height="225px" width="900px" src="https://i.imgur.com/qZMa7px.jpg"></p>
 
 ### A dynamic, sparse voxel octree based global illumination system for Unity.
 
@@ -10,21 +12,21 @@
 * Multi-threaded to minimise use of the main thread.
 * Asynchronous GPU reads throughout.
 * Sparse octree based data storage and tracing.
-* Sparse octree voxelizer is desiged as a [plugable module](https://github.com/ninlilizi/Nigiri/wiki/Module:-SVO-Voxelizer) to allow pain free custom integrations
+* Sparse octree voxelizer is desiged as a [plugable module](https://github.com/ninlilizi/Nigiri-1/wiki/Module:-SVO-Voxelizer) to allow pain free custom integrations
 
 # Compatibility
 * The standard render pipeline is supported, only.
 * Compatible with Windows and DirectX, only.  
 
-Full policy on update and compatibility support is supplied on [the Wiki](https://github.com/ninlilizi/Nigiri/wiki)
+Full policy on update and compatibility support is supplied on [the Wiki](https://github.com/ninlilizi/Nigiri-1/wiki)
 
 
 ## Development updates
-[**Roadmap**](https://github.com/ninlilizi/Nigiri/wiki/Roadmap)  
+[**Roadmap**](https://github.com/ninlilizi/Nigiri-1/wiki/Roadmap)  
 
 
 ## Getting started
-[How to download and correctly setup both your project and scene.](https://github.com/ninlilizi/Nigiri/wiki/Getting-started)  
+[How to download and correctly setup both your project and scene.](https://github.com/ninlilizi/Nigiri-1/wiki/Getting-started)  
 
 
 ## Community
