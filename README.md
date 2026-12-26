@@ -1,4 +1,4 @@
-<h3>Be aware the documentation for this project is stored in the Wiki of the Nigir-1 repo [Nigiri-2 can be found here](https://github.com/ninlilizi/Nigiri-1/wiki) </h3>
+<h3>Be aware the documentation for this project is stored in the Wiki of the Nigiri-1 repo found here https://github.com/ninlilizi/Nigiri-1/wiki</h3>
 
 <p align="center" style="display: inline-block;"><img height="225px" width="900px" src="https://i.imgur.com/qZMa7px.jpg"></p>
 
