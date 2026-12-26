@@ -1,6 +1,8 @@
 <h3>Be aware the documentation for this project is stored in the Wiki of the Nigiri-1 repo found here https://github.com/ninlilizi/Nigiri-1/wiki</h3>
 
-<p align="center" style="display: inline-block;"><img height="225px" width="900px" src="https://i.imgur.com/qZMa7px.jpg"></p>
+<p align="center" style="display: inline-block;">
+  <img height="256px" width="597px" src="https://i.imgur.com/qZMa7px.jpg">
+</p>
 
 ### A dynamic, sparse voxel octree based global illumination system for Unity.
 
